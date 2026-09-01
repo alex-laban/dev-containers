@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1
+# Dev container: Python 3.14 FREE-THREADED (no GIL) + Thrift 0.13 on the common
+# dev base. Same source build as dev-py3.14 but configured with --disable-gil:
+# the interpreter installs as `python3.14t` (t = free-threaded ABI) under
+# /opt/python/3.14-nogil, and `python3`/`python` symlinks point at it.
+#
+# NOTE: --enable-optimizations (PGO) is deliberately OFF — under qemu/Rosetta
+# emulation on an arm64 builder it multiplies build time for a few % of speed
+# a dev container doesn't need.
+#
+# Build from the repo root (COPY paths reach into airgap/bundle):
+#   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+#       -f dev-py3.14-nogil.df -t dev-py3.14-nogil:1.0 .
+ARG BASE_IMAGE=base-dev:1.0
+
+# --- builder: compile CPython with free-threading ---------------------------
+FROM ${BASE_IMAGE} AS builder
+ARG PY_VERSION=3.14.6
+USER root
+RUN dnf install -y --setopt=install_weak_deps=false \
+        gcc gcc-c++ make \
+        openssl-devel bzip2-devel libffi-devel zlib-devel xz-devel \
+        sqlite-devel ncurses-devel gdbm-devel expat-devel \
+        https://vault.centos.org/8-stream/BaseOS/x86_64/os/Packages/readline-devel-7.0-10.el8.x86_64.rpm \
+    && dnf clean all
+RUN curl -fsSL "https://www.python.org/ftp/python/${PY_VERSION}/Python-${PY_VERSION}.tgz" \
+        | tar -xz -C /tmp \
+    && cd "/tmp/Python-${PY_VERSION}" \
+    && ./configure --prefix=/opt/python/3.14-nogil --disable-gil --with-ensurepip=install \
+    && make -j"$(nproc)" \
+    && make install
+
+# --- final -------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+ARG USERNAME=alabanou
+USER root
+
+# runtime libs for the compiled stdlib modules (most are already in the base;
+# the explicit list keeps this correct even if the base slims down)
+RUN dnf install -y --setopt=install_weak_deps=false \
+        sqlite-libs gdbm-libs libffi xz-libs bzip2-libs expat readline zlib \
+    && dnf clean all && rm -rf /var/cache/dnf
+
+COPY --from=builder /opt/python/3.14-nogil /opt/python/3.14-nogil
+ENV PATH="/opt/python/3.14-nogil/bin:${PATH}"
+
+# The free-threaded install names its binary python3.14t and may not create a
+# bare `python3` — pick whichever exists and wire both symlinks to it.
+# Thrift: the pip library for the code your services import, the compiler binary
+# (reused from the vendored airgap bundle) for generating it.
+COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
+RUN cd /opt/python/3.14-nogil/bin \
+    && for b in python3.14t python3.14 python3; do \
+         [ -x "$b" ] && { ln -sfn "$b" python3; ln -sfn "$b" python; break; }; \
+       done \
+    && python3 --version && thrift --version \
+    && python3 -c 'import sys; assert not sys._is_gil_enabled(), "GIL is ON"; print("free-threaded: OK")' \
+    && python3 -m pip install --no-cache-dir thrift==0.13.0 \
+    # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
+    # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
+    && rm -rf /local/.cache
+
+USER ${USERNAME}

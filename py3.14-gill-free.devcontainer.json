@@ -1,0 +1,53 @@
+{
+  "name": "WW · Python 3.14 (free-threaded)",
+
+  // Reuse the pre-built base image directly (do NOT rebuild here — the PGO
+  // Python compile takes ~12 min; build it once with docker/py314.dockerfile).
+  "image": "ww-python3.14_nogil-dev:0.1",
+
+  // The image is organized around /work (WORKDIR) and user alab (home /local).
+  "workspaceFolder": "/work",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind,consistency=cached",
+  "remoteUser": "alab",
+
+  // Per-language persistent home, so each toolchain keeps its own VS Code server
+  // + extension set across container rebuilds. Referenced by NAME only, so this
+  // file stays machine-independent.
+  //
+  // If you want the home on a host directory you can browse and back up, run
+  // .devcontainer/setup-host-homes.sh once — it binds this volume to a path of
+  // your choosing. If you skip that, Docker creates a normal managed volume and
+  // everything still works.
+  "mounts": [
+    "source=ww-py-home,target=/local,type=volume"
+  ],
+
+  // The image's ENTRYPOINT drops privileges + seeds zsh config, but dev
+  // containers override the command with their own keep-alive, so the
+  // entrypoint's seeding does not run. Reproduce it here as a lifecycle hook.
+  // The host home starts empty, hence the chown + seeding.
+  "overrideCommand": true,
+  "onCreateCommand": "sudo chown -R alab:alab /local 2>/dev/null || true; cp -an /opt/ww-skel/.oh-my-zsh /local/.oh-my-zsh 2>/dev/null; cp -an /opt/ww-skel/.zshrc /local/.zshrc 2>/dev/null; true",
+  "postCreateCommand": "python3 --version && uv --version",
+
+  // Free-threading is on by default in this build; keep it explicit across the
+  // devcontainer boundary too.
+  "remoteEnv": {
+    "PYTHON_GIL": "0"
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "charliermarsh.ruff"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/python/bin/python3",
+        "python.terminal.activateEnvironment": false,
+        "terminal.integrated.defaultProfile.linux": "zsh"
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+# Dev container: JDK 8 (latest el8 build, currently 8u502) + Maven 3.6.3 on the
+# common dev base. No Thrift in this one. Everything shared (user, zsh, tini,
+# docker CLI + socket GID fix, /local home) comes from base-dev.
+#
+# Build from the repo root (COPY paths reach into airgap/bundle):
+#   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+#       -f dev-jdk8.df -t dev-jdk8:1.0 .
+ARG BASE_IMAGE=base-dev:1.0
+FROM ${BASE_IMAGE}
+
+ARG USERNAME=alabanou
+ARG MAVEN_VERSION=3.6.3
+
+USER root
+
+RUN dnf install -y --setopt=install_weak_deps=false java-1.8.0-openjdk-devel \
+    && dnf clean all && rm -rf /var/cache/dnf \
+    # stable JAVA_HOME symlink independent of the exact JDK build string
+    && ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /usr/lib/jvm/java-8
+
+# Maven is reused from the vendored airgap bundle — local and checksummed.
+COPY airgap/bundle/apache-maven-${MAVEN_VERSION}-bin.tar.gz /tmp/
+RUN tar -xzf "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -C /opt \
+    && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
+    && rm -f "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+    # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
+    # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
+    && rm -rf /local/.cache
+
+ENV JAVA_HOME=/usr/lib/jvm/java-8 \
+    M2_HOME=/opt/maven \
+    MAVEN_HOME=/opt/maven
+ENV PATH="${M2_HOME}/bin:${JAVA_HOME}/bin:${PATH}"
+
+USER ${USERNAME}

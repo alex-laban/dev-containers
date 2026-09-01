@@ -1,0 +1,52 @@
+{
+  "name": "WW · Java 25 (OpenJDK + Maven)",
+
+  // Reuse the pre-built base image (build it with docker/java25.dockerfile).
+  "image": "ww-java25-dev:0.1",
+
+  "workspaceFolder": "/work",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind,consistency=cached",
+  "remoteUser": "alab",
+
+  // Per-language persistent home, so each toolchain keeps its own VS Code server
+  // + extension set across container rebuilds. Maven's local repo lives inside
+  // it (~/.m2). Referenced by NAME only, so this file stays machine-independent.
+  //
+  // If you want the home on a host directory you can browse and back up, run
+  // .devcontainer/setup-host-homes.sh once — it binds this volume to a path of
+  // your choosing. If you skip that, Docker creates a normal managed volume and
+  // everything still works.
+  "mounts": [
+    "source=ww-java-home,target=/local,type=volume"
+  ],
+
+  // The image's ENTRYPOINT drops privileges + seeds zsh config, but dev
+  // containers override the command with their own keep-alive, so the
+  // entrypoint's seeding does not run. Reproduce it here as a lifecycle hook.
+  // The host home starts empty, hence the chown + seeding.
+  "overrideCommand": true,
+  "onCreateCommand": "sudo chown -R alab:alab /local 2>/dev/null || true; cp -an /opt/ww-skel/.oh-my-zsh /local/.oh-my-zsh 2>/dev/null; cp -an /opt/ww-skel/.zshrc /local/.zshrc 2>/dev/null; true",
+  "postCreateCommand": "java -version && mvn -version",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        // Extension Pack for Java: language server (Eclipse JDT under the hood),
+        // debugger, test runner, Maven and project explorer.
+        "vscjava.vscode-java-pack"
+      ],
+      "settings": {
+        "java.jdt.ls.java.home": "/opt/java/openjdk",
+        "java.configuration.runtimes": [
+          {
+            "name": "JavaSE-25",
+            "path": "/opt/java/openjdk",
+            "default": true
+          }
+        ],
+        "maven.executable.path": "/opt/maven/bin/mvn",
+        "terminal.integrated.defaultProfile.linux": "zsh"
+      }
+    }
+  }
+}

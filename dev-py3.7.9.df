@@ -1,0 +1,107 @@
+# syntax=docker/dockerfile:1
+# Dev container: Python 3.7.9 + Thrift 0.13 on the common dev base.
+# 3.7.9 exists in no el8 repo, so it is compiled from source in a throwaway
+# builder stage (gcc and the -devel headers never reach the final image) and
+# installed under /opt/python/3.7.9.
+#
+# NOTE: --enable-optimizations (PGO) is deliberately OFF — under qemu/Rosetta
+# emulation on an arm64 builder it multiplies build time for a few % of speed
+# a dev container doesn't need.
+#
+# Build from the repo root (COPY paths reach into airgap/bundle):
+#   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+#       -f dev-py3.7.9.df -t dev-py3.7.9:1.0 .
+ARG BASE_IMAGE=base-dev:1.0
+
+# --- builder: compile CPython ------------------------------------------------
+FROM ${BASE_IMAGE} AS builder
+ARG PY_VERSION=3.7.9
+USER root
+RUN dnf install -y --setopt=install_weak_deps=false \
+        gcc gcc-c++ make \
+        openssl-devel bzip2-devel libffi-devel zlib-devel xz-devel \
+        sqlite-devel ncurses-devel gdbm-devel expat-devel \
+        https://vault.centos.org/8-stream/BaseOS/x86_64/os/Packages/readline-devel-7.0-10.el8.x86_64.rpm \
+    && dnf clean all
+RUN curl -fsSL "https://www.python.org/ftp/python/${PY_VERSION}/Python-${PY_VERSION}.tgz" \
+        | tar -xz -C /tmp \
+    && cd "/tmp/Python-${PY_VERSION}" \
+    # --enable-shared: project wheels link against libpython3.7m.so.1.0, which a
+    # static build does not produce. rpath lets the python binary itself find it;
+    # the ld.so.conf entry in the final stage covers external consumers (wheels).
+    && ./configure --prefix="/opt/python/${PY_VERSION}" --with-ensurepip=install \
+        --enable-shared LDFLAGS="-Wl,-rpath,/opt/python/${PY_VERSION}/lib" \
+    && make -j"$(nproc)" \
+    && make install
+
+# --- boost 1.67 + oneTBB builder --------------------------------------------
+# Project wheels link against the boost 1.67 family by exact soname. Boost 1.67
+# exists in NO el8 package source at all (RHEL8/UBI have 1.66, EPEL8/vault have
+# nothing newer for it), so the libs are built from source. Based on the python
+# `builder` stage because libboost_python37 compiles against OUR CPython 3.7.9
+# (and the compilers are already there).
+FROM builder AS boost-builder
+ARG BOOST_VERSION=1.67.0
+ARG PY_VERSION=3.7.9
+ARG TBB_VERSION=2021.13.0
+USER root
+RUN curl -fsSL "https://archives.boost.io/release/${BOOST_VERSION}/source/boost_$(echo ${BOOST_VERSION} | tr . _).tar.gz" \
+        | tar -xz -C /tmp \
+    && cd "/tmp/boost_$(echo ${BOOST_VERSION} | tr . _)" \
+    && ./bootstrap.sh \
+        --with-libraries=program_options,atomic,chrono,date_time,python,regex,system,thread \
+        --with-python="/opt/python/${PY_VERSION}/bin/python3" \
+    # bootstrap's python autodetection misses the 3.7m include suffix — pin the
+    # interpreter, headers and libdir explicitly so boost_python37 builds.
+    && sed -i "s|^.*using python.*$|using python : 3.7 : /opt/python/${PY_VERSION}/bin/python3 : /opt/python/${PY_VERSION}/include/python3.7m : /opt/python/${PY_VERSION}/lib ;|" project-config.jam \
+    && ./b2 -j"$(nproc)" install --prefix=/opt/boost \
+    && ls -l /opt/boost/lib/
+
+# oneTBB: wheels need libtbb.so.12 (oneTBB 2021+); el8 packages only the ancient
+# .so.2, so the official prebuilt release is used.
+RUN curl -fsSL "https://github.com/uxlfoundation/oneTBB/releases/download/v${TBB_VERSION}/oneapi-tbb-${TBB_VERSION}-lin.tgz" \
+        | tar -xz -C /tmp \
+    && mkdir -p /opt/tbb \
+    && cp -a "/tmp/oneapi-tbb-${TBB_VERSION}/lib/intel64/gcc4.8/"libtbb*.so* /opt/tbb/ \
+    && ls -l /opt/tbb/
+
+# --- final -------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+ARG USERNAME=alabanou
+ARG PY_VERSION=3.7.9
+USER root
+
+# boost 1.67 + oneTBB runtime libs only (no headers, no gcc) — see boost-builder.
+# The second ld.so.conf entry exposes libpython3.7m.so.1.0 to project wheels.
+COPY --from=boost-builder /opt/boost/lib/libboost_*.so* /usr/local/lib/
+COPY --from=boost-builder /opt/tbb/ /usr/local/lib/
+RUN echo /usr/local/lib > /etc/ld.so.conf.d/boost167.conf \
+    && echo "/opt/python/${PY_VERSION}/lib" > /etc/ld.so.conf.d/python379.conf \
+    && ldconfig
+
+# runtime libs for the compiled stdlib modules (most are already in the base;
+# the explicit list keeps this correct even if the base slims down).
+# lapack+blas: a project wheel needs liblapack.so.3 — absent from UBI repos, so
+# both come from the CentOS Stream 8 vault (libgfortran/libquadmath deps resolve
+# from UBI itself).
+RUN dnf install -y --setopt=install_weak_deps=false \
+        sqlite-libs gdbm-libs libffi xz-libs bzip2-libs expat readline zlib \
+        libgomp \
+        https://vault.centos.org/8-stream/AppStream/x86_64/os/Packages/blas-3.8.0-8.el8.x86_64.rpm \
+        https://vault.centos.org/8-stream/AppStream/x86_64/os/Packages/lapack-3.8.0-8.el8.x86_64.rpm \
+    && dnf clean all && rm -rf /var/cache/dnf
+
+COPY --from=builder /opt/python/${PY_VERSION} /opt/python/${PY_VERSION}
+ENV PATH="/opt/python/${PY_VERSION}/bin:${PATH}"
+
+# Thrift: the pip library for the code your services import, the compiler binary
+# (reused from the vendored airgap bundle) for generating it.
+COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
+RUN ln -sfn python3 "/opt/python/${PY_VERSION}/bin/python" \
+    && python3 --version && pip3 --version && thrift --version \
+    && pip3 install --no-cache-dir thrift==0.13.0 \
+    # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
+    # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
+    && rm -rf /local/.cache
+
+USER ${USERNAME}

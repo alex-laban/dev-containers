@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1
+# Dev container: JDK 17 + X11/Swing GUI support + Maven 3.6.3 + Thrift 0.13 on
+# the common dev base — same shape as dev-jdk25, but pinned to Temurin 17 (the
+# exact Spring Boot 3.3.x support target) and with the headful-AWT runtime libs
+# installed. The Temurin tarball, unlike the dnf-installed JDKs, declares no RPM
+# deps, so everything libawt_xawt.so / font rendering / printing / sound needs
+# is installed explicitly here.
+#
+# The GUI still needs a display at runtime — forward the host X socket in
+# devcontainer.json:
+#   "mounts": ["source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind"],
+#   "containerEnv": { "DISPLAY": "${localEnv:DISPLAY}" }
+# and remember Spring Boot forces java.awt.headless=true unless the app opts
+# out (SpringApplicationBuilder...headless(false) or -Djava.awt.headless=false).
+#
+# Build from the repo root (COPY paths reach into airgap/bundle; the tag is
+# lowercase because docker forbids uppercase in repository names):
+#   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+#       -f dev-jdk17-X.df -t dev-jdk17-x:1.0 .
+ARG BASE_IMAGE=base-dev:1.0
+FROM ${BASE_IMAGE}
+
+ARG USERNAME=alabanou
+ARG MAVEN_VERSION=3.6.3
+ARG ADOPTIUM_URL="https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
+
+USER root
+
+# Headful AWT/Swing runtime: the X client libs AWT dlopens, fontconfig+freetype
+# and at least one real font (fontconfig with zero fonts kills Swing at first
+# text render), cups-libs for javax.print, alsa-lib for java.sound.
+RUN dnf install -y --setopt=install_weak_deps=false \
+        libX11 libXext libXrender libXtst libXi libXrandr \
+        fontconfig dejavu-sans-fonts \
+        cups-libs alsa-lib \
+    && dnf clean all && rm -rf /var/cache/dnf
+
+RUN mkdir -p /opt/java \
+    && curl -fsSL "${ADOPTIUM_URL}" -o /tmp/jdk17.tar.gz \
+    && tar -xzf /tmp/jdk17.tar.gz -C /opt/java \
+    && rm -f /tmp/jdk17.tar.gz \
+    # stable JAVA_HOME symlink independent of the exact 17.x.y+z dir name
+    # (mkdir: unlike the dnf-installed JDKs, nothing has created /usr/lib/jvm yet)
+    && mkdir -p /usr/lib/jvm \
+    && ln -sfn /opt/java/jdk-17* /usr/lib/jvm/java-17 \
+    && /usr/lib/jvm/java-17/bin/java -version
+
+# Maven and the Thrift compiler are reused from the vendored airgap bundle.
+COPY airgap/bundle/apache-maven-${MAVEN_VERSION}-bin.tar.gz /tmp/
+COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
+RUN tar -xzf "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -C /opt \
+    && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
+    && rm -f "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+    # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
+    # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
+    && rm -rf /local/.cache
+
+ENV JAVA_HOME=/usr/lib/jvm/java-17 \
+    M2_HOME=/opt/maven \
+    MAVEN_HOME=/opt/maven
+ENV PATH="${M2_HOME}/bin:${JAVA_HOME}/bin:${PATH}"
+
+USER ${USERNAME}
