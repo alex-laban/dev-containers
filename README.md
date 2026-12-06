@@ -16,16 +16,19 @@ Two image families live in this repo:
 | `base.dockerfile` | Common dev-container base → `base-dev:1.0` |
 | `dev-jdk8.df` | JDK 8 (latest el8, 8u502) + Maven 3.6.3 → `dev-jdk8:1.0` |
 | `dev-jdk11.df` | JDK 11 + Maven 3.6.3 + Thrift 0.13 → `dev-jdk11:1.0` |
+| `dev-jdk21.df` | Temurin JDK 21.0.2 + Maven 3.9.11 + Kotlin 2.1.0 + Thrift 0.22 → `dev-jdk21:1.0` |
 | `dev-jdk25.df` | Temurin JDK 25 + Maven 3.6.3 + Thrift 0.13 → `dev-jdk25:1.0` |
 | `dev-py3.12.df` | Python 3.12 (el8 pkg) + Thrift 0.13 → `dev-py3.12:1.0` |
 | `dev-py3.7.9.df` | Python 3.7.9 (source build) + Thrift 0.13 → `dev-py3.7.9:1.0` |
-| `dev-py3.14.df` | Python 3.14.x (source build) + Thrift 0.13 → `dev-py3.14:1.0` |
+| `dev-py3.14.df` | Python 3.14.x (source build) + latest pip + Thrift 0.13 + Node.js 22 / npm + httpyac → `dev-py3.14:1.1` |
+| `dev-py3.15.df` | Python 3.15.x (source build) + latest pip + Thrift 0.13 + Node.js 22 / npm + httpyac → `dev-py3.15:1.0` |
 | `dev-py3.14-nogil.df` | Python 3.14.x free-threaded (`--disable-gil`) + Thrift 0.13 → `dev-py3.14-nogil:1.0` |
 | `docker-entrypoint.sh` | Runtime docker-socket GID alignment (shared by ALL images) |
 | `dev-entrypoint.sh` | Home-dir seeding/ownership for the bind-mounted `/local` (base family only) |
 | `jdk11-build.dockerfile`, `jdk8-build.dockerfile` | Air-gapped lineage (see `airgap/`) |
 
-Naming convention: dockerfile `dev-X.df` ⇒ image `dev-X:1.0`.
+Naming convention: dockerfile `dev-X.df` ⇒ image `dev-X:1.0`; the tag is bumped when
+the file changes (the current tag is in the table and in each file's header).
 
 ## The base image (`base.dockerfile`)
 
@@ -66,20 +69,47 @@ docker buildx build --load --platform linux/amd64 --provenance=false --sbom=fals
 All derived files take `--build-arg BASE_IMAGE=...` (default `base-dev:1.0`) —
 point it at the internal-registry copy once the base is pushed.
 
+### Native arm64 build (Apple Silicon)
+
+The default target is `linux/amd64`. To run a dev container on an arm64 Mac
+without emulation, `base.dockerfile` and `dev-py3.15.df` also build for
+`linux/arm64` — under separate `-arm64` tags, so the amd64 images stay untouched:
+
+```bash
+docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
+    -f base.dockerfile -t base-dev:1.0-arm64 .
+docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
+    -f dev-py3.15.df --build-arg BASE_IMAGE=base-dev:1.0-arm64 -t dev-py3.15:1.0-arm64 .
+```
+
+The other `dev-*.df` files are still amd64-only: they hardcode x86_64 RPM URLs
+and copy the amd64 Thrift binary from `airgap/bundle/`.
+
 Derived-image notes:
 
 - **dev-jdk8**: "latest JDK 8" per el8 repos = `1.8.0.502` (Red Hat numbering runs
   ahead of Temurin's 8uXXX). No Thrift in this one.
+- **dev-jdk21**: the one JDK image that takes nothing from `airgap/bundle/` (the
+  bundle is pinned to Maven 3.6.3 / Thrift 0.13). The JDK (pinned to exactly
+  21.0.2 = Temurin 21.0.2+13, not the el8 package, which tracks the current
+  21.0.x), Maven and `kotlinc` are downloaded and checked against checksums
+  pinned in the file; the Thrift 0.22 compiler is built from source in a builder
+  stage.
 - **dev-jdk25**: el8 repos stop at JDK 21, so this is an Eclipse Temurin tarball
   fetched from the Adoptium API (`/latest/25/ga` → currently 25.0.3+9).
 - **dev-py3.12**: the only Python of the series packaged for el8.
-- **dev-py3.7.9 / 3.14 / 3.14-nogil**: compiled from source in a throwaway builder
+- **dev-py3.7.9 / 3.14 / 3.15 / 3.14-nogil**: compiled from source in a throwaway builder
   stage; installed under `/opt/python/<ver>`; PGO (`--enable-optimizations`) is OFF
   on purpose — under emulation it multiplies build time for a few % of runtime.
   The nogil build installs as `python3.14t`, with `python3`/`python` symlinks, and
   asserts `sys._is_gil_enabled() == False` at build time.
-- Maven and the Thrift compiler binary are reused from `airgap/bundle/` (local,
-  checksummed). Python images also `pip install thrift==0.13.0`.
+- **dev-py3.15**: configured with `--without-system-libmpdec` — 3.15 dropped the
+  implicit fallback to the bundled libmpdec, and without the flag `_decimal` is
+  silently skipped. On arm64 the Thrift 0.13 compiler is built from source in a
+  builder stage (the bundle binary is amd64-only).
+- Except in dev-jdk21, Maven and the Thrift compiler binary are reused from
+  `airgap/bundle/` (local, checksummed). Python images also
+  `pip install thrift==0.13.0`.
 
 ## Runtime
 
@@ -119,17 +149,22 @@ tini (PID 1) → dev-entrypoint.sh → docker-entrypoint.sh → CMD (zsh)
 
 ### 1. Building amd64 images on Apple Silicon
 
-The target is always `linux/amd64` (there is no "darwin" image; containers are
-Linux). On an arm64 Mac **both** of these are required, and they do different jobs:
+The deployment target is `linux/amd64` (there is no "darwin" image; containers
+are Linux; for the native arm64 variant see "Native arm64 build" above). In the
+`base-dev` family the architecture is set by **one knob**: `--platform` on the
+CLI. It selects the base layers and stamps the output index; the Dockerfiles
+carry no `FROM --platform`.
 
-- `FROM --platform=${TARGET_PLATFORM}` in the Dockerfile pins the **base layers**;
-- `--platform linux/amd64` on the CLI stamps the **output index**.
-
-Miss the CLI flag and you get an image whose *content* is amd64 but whose
-*manifest* says arm64 — `docker image inspect` looks fine, while Rancher
-Desktop / containerd / k8s reject it with manifest errors. Add
+Miss the flag on an arm64 Mac and you get a valid but **arm64** image — under
+whatever tag you gave it, so an amd64 tag is silently replaced by an image the
+target servers cannot run. Check the arch before pushing. Add
 `--provenance=false --sbom=false` or buildx appends an `unknown/unknown`
 attestation manifest that older tooling also chokes on.
+
+(The air-gapped `jdk*-build.dockerfile` files still pin
+`FROM --platform=${TARGET_PLATFORM}`: their RPM bundle is amd64-only. There a
+missing CLI flag gives amd64 content under an arm64 manifest stamp, which
+Rancher Desktop / containerd / k8s reject.)
 
 **Verifying the arch**: `docker image inspect` reads the config and can disagree
 with the index; `docker buildx imagetools inspect` can serve stale results after a
@@ -172,7 +207,9 @@ Keep it that way when adding steps.
 ### 4. UBI 8 package gaps
 
 UBI's repos are a subset of RHEL's. Missing packages found so far: `tree`,
-`readline-devel`. The pattern for filling gaps: take the RPM from the CentOS
+`readline-devel`, and the whole `nodejs:24` module stream (`dnf module list` shows
+it, but installing fails with "filtered out by modular filtering" — 22 is the
+newest stream with RPMs). The pattern for filling gaps: take the RPM from the CentOS
 Stream 8 vault (`https://vault.centos.org/8-stream/...`) — binary-compatible,
 same trick as bison/flex in `airgap/vendor.dockerfile`. dnf accepts the RPM URL
 directly in a normal `install` transaction.

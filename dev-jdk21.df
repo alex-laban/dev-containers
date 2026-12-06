@@ -1,0 +1,99 @@
+# syntax=docker/dockerfile:1
+# Dev container: JDK 21.0.2 + Maven 3.9.11 + Kotlin 2.1.0 + Thrift 0.22 on the
+# common dev base — same shape as dev-jdk11, newer toolchain. Nothing here comes
+# from airgap/bundle (that bundle is pinned to Maven 3.6.3 / Thrift 0.13):
+# the JDK, Maven and kotlinc are downloaded and checked against pinned
+# checksums, the Thrift compiler is built from source in a throwaway builder
+# stage.
+#
+# The JDK is pinned to exactly 21.0.2 (Eclipse Temurin 21.0.2+13, Jan 2024) —
+# el8 repos only carry the current 21.0.x, so it comes as a tarball like in
+# dev-jdk25.
+#
+# Bumping a version means bumping its checksum ARG too.
+#
+# Build from the repo root:
+#   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+#       -f dev-jdk21.df -t dev-jdk21:1.0 .
+ARG BASE_IMAGE=base-dev:1.0
+
+# --- builder: compile the Thrift compiler ------------------------------------
+# Only the `thrift` generator is needed (--disable-libs), so no language
+# runtimes. bison/flex are in no UBI 8 repo — they come from the CentOS Stream 8
+# vault, same as in airgap/vendor.dockerfile.
+FROM ${BASE_IMAGE} AS thrift-builder
+ARG THRIFT_VERSION=0.22.0
+ARG THRIFT_SHA256=794a0e455787960d9f27ab92c38e34da27e8deeda7a5db0e59dc64a00df8a1e5
+USER root
+RUN printf '%s\n' \
+        '[cs8-appstream-vault]' \
+        'name=CentOS Stream 8 AppStream (vault)' \
+        'baseurl=https://vault.centos.org/8-stream/AppStream/$basearch/os/' \
+        'gpgcheck=0' \
+        'enabled=1' \
+        > /etc/yum.repos.d/centos-stream8-vault.repo \
+    && dnf install -y --setopt=install_weak_deps=false \
+        gcc-c++ make automake libtool bison flex pkgconfig diffutils \
+    && dnf clean all
+WORKDIR /tmp/thrift
+RUN curl -fsSL "https://archive.apache.org/dist/thrift/${THRIFT_VERSION}/thrift-${THRIFT_VERSION}.tar.gz" \
+        -o /tmp/thrift.tar.gz \
+    && echo "${THRIFT_SHA256}  /tmp/thrift.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/thrift.tar.gz --strip-components=1 \
+    && ./configure --disable-debug --disable-libs --disable-tests --disable-tutorial \
+    && make -j"$(nproc)" \
+    && make install \
+    # --disable-debug still compiles with -g; strip takes the binary from ~150M to ~5M
+    && strip /usr/local/bin/thrift \
+    && thrift --version
+
+# --- final -------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+
+ARG USERNAME=alabanou
+# JDK_BUILD is the Temurin release as it appears in the tag: jdk-<version>+<build>
+ARG JDK_VERSION=21.0.2
+ARG JDK_BUILD=13
+ARG JDK_SHA256=454bebb2c9fe48d981341461ffb6bf1017c7b7c6e15c6b0c29b959194ba3aaa5
+ARG MAVEN_VERSION=3.9.11
+ARG MAVEN_SHA512=bcfe4fe305c962ace56ac7b5fc7a08b87d5abd8b7e89027ab251069faebee516b0ded8961445d6d91ec1985dfe30f8153268843c89aa392733d1a3ec956c9978
+ARG KOTLIN_VERSION=2.1.0
+ARG KOTLIN_SHA256=b6698d5728ad8f9edcdd01617d638073191d8a03139cc538a391b4e3759ad297
+
+USER root
+
+RUN mkdir -p /opt/java /usr/lib/jvm \
+    && curl -fsSL "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JDK_VERSION}%2B${JDK_BUILD}/OpenJDK21U-jdk_x64_linux_hotspot_${JDK_VERSION}_${JDK_BUILD}.tar.gz" \
+        -o /tmp/jdk.tar.gz \
+    && echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/jdk.tar.gz -C /opt/java \
+    && rm -f /tmp/jdk.tar.gz \
+    # stable JAVA_HOME symlink independent of the exact version+build dir name
+    && ln -sfn "/opt/java/jdk-${JDK_VERSION}+${JDK_BUILD}" /usr/lib/jvm/java-21 \
+    && /usr/lib/jvm/java-21/bin/java -version
+
+COPY --from=thrift-builder /usr/local/bin/thrift /usr/local/bin/thrift
+
+# Maven → /opt/maven, Kotlin command-line compiler → /opt/kotlinc (the zip's own
+# top-level dir).
+RUN curl -fsSL "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+        -o /tmp/maven.tar.gz \
+    && echo "${MAVEN_SHA512}  /tmp/maven.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/maven.tar.gz -C /opt \
+    && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
+    && curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" \
+        -o /tmp/kotlinc.zip \
+    && echo "${KOTLIN_SHA256}  /tmp/kotlinc.zip" | sha256sum -c - \
+    && unzip -q /tmp/kotlinc.zip -d /opt \
+    && rm -f /tmp/maven.tar.gz /tmp/kotlinc.zip \
+    # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
+    # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
+    && rm -rf /local/.cache
+
+ENV JAVA_HOME=/usr/lib/jvm/java-21 \
+    M2_HOME=/opt/maven \
+    MAVEN_HOME=/opt/maven \
+    KOTLIN_HOME=/opt/kotlinc
+ENV PATH="${M2_HOME}/bin:${KOTLIN_HOME}/bin:${JAVA_HOME}/bin:${PATH}"
+
+USER ${USERNAME}

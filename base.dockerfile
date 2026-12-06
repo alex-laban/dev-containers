@@ -23,15 +23,18 @@
 #       -f base.dockerfile --build-arg USERNAME=alabanou \
 #       -t alexlaban/dev-base:0.1 .
 #
-# The bundle is architecture-specific (docker repo RPMs + amd64 tini/yq binaries),
-# so the base is pinned to linux/amd64 rather than the builder's native arch. Pass
-# the SAME --platform on the command line: the ARG pins only the base layer, while
-# --platform stamps the output index. Without it, buildx labels an amd64 image as
-# arm64 and Rancher Desktop / containerd / k8s reject the manifest. --provenance=false
-# drops the unknown/unknown attestation manifest older tooling trips over.
-ARG TARGET_PLATFORM=linux/amd64
+# The architecture is set by --platform alone: it selects the base layers and
+# stamps the output index. The deployment target is linux/amd64, so ALWAYS pass
+# it — without the flag buildx builds for the builder's native arch (arm64 on an
+# Apple Silicon Mac). --provenance=false drops the unknown/unknown attestation
+# manifest older tooling trips over.
+#
+# Native arm64 variant, for running on an Apple Silicon Mac without emulation
+# (use a separate tag so it does not replace the amd64 image):
+#   docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
+#       -f base.dockerfile -t base-dev:1.0-arm64 .
 ARG UBI_IMAGE=registry.access.redhat.com/ubi8/ubi:8.10
-FROM --platform=${TARGET_PLATFORM} ${UBI_IMAGE}
+FROM ${UBI_IMAGE}
 
 LABEL maintainer="alabanou"
 
@@ -63,7 +66,7 @@ RUN dnf install -y --setopt=install_weak_deps=false dnf-plugins-core \
         procps-ng iproute net-tools lsof strace \
         jq \
         docker-ce-cli docker-compose-plugin \
-        https://vault.centos.org/8-stream/BaseOS/x86_64/os/Packages/tree-1.7.0-15.el8.x86_64.rpm \
+        "https://vault.centos.org/8-stream/BaseOS/$(uname -m)/os/Packages/tree-1.7.0-15.el8.$(uname -m).rpm" \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
@@ -74,14 +77,17 @@ ENV LANG=en_US.UTF-8 \
 
 # --- tini (PID 1) + yq (not packaged for UBI) -------------------------------
 # tini is verified against its published sha256; yq is fetched directly.
+# The release assets are named amd64/arm64, picked to match the image's arch.
 RUN set -eux; \
-    curl -fsSL "https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini-static-amd64" \
+    case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; \
+        *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;; esac; \
+    curl -fsSL "https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini-static-${arch}" \
         -o /usr/local/bin/tini; \
-    curl -fsSL "https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini-static-amd64.sha256sum" \
+    curl -fsSL "https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini-static-${arch}.sha256sum" \
         -o /tmp/tini.sha256; \
     echo "$(cut -d' ' -f1 /tmp/tini.sha256)  /usr/local/bin/tini" | sha256sum -c -; \
     chmod 0755 /usr/local/bin/tini; \
-    curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
+    curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${arch}" \
         -o /usr/local/bin/yq; \
     chmod 0755 /usr/local/bin/yq; \
     rm -f /tmp/tini.sha256; \
