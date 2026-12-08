@@ -1,16 +1,16 @@
 # syntax=docker/dockerfile:1
-# Dev container: JDK 8 (latest el8 build, currently 8u502) + Maven 3.6.3 on the
+# Dev container: JDK 8 (from el8 repos) + Maven 3.10.2 on the
 # common dev base. No Thrift in this one. Everything shared (user, zsh, tini,
 # docker CLI + socket GID fix, /local home) comes from base-dev.
 #
 # Build from the repo root (COPY paths reach into airgap/bundle):
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-jdk8.df -t dev-jdk8:1.0 .
-ARG BASE_IMAGE=base-dev:1.0
+#       -f dev-jdk8.df -t dev-jdk8:1.1 .
+ARG BASE_IMAGE=base-dev:2.0
 FROM ${BASE_IMAGE}
 
-ARG USERNAME=alabanou
-ARG MAVEN_VERSION=3.6.3
+ARG USERNAME=dev
+ARG MAVEN_VERSION=3.10.2
 
 USER root
 

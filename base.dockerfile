@@ -20,8 +20,8 @@
 #
 # Build (from the repo root, so `COPY docker-entrypoint.sh` resolves):
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f base.dockerfile --build-arg USERNAME=alabanou \
-#       -t alexlaban/dev-base:0.1 .
+#       -f base.dockerfile \
+#       -t base-dev:2.0 .
 #
 # The architecture is set by --platform alone: it selects the base layers and
 # stamps the output index. The deployment target is linux/amd64, so ALWAYS pass
@@ -32,19 +32,17 @@
 # Native arm64 variant, for running on an Apple Silicon Mac without emulation
 # (use a separate tag so it does not replace the amd64 image):
 #   docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
-#       -f base.dockerfile -t base-dev:1.0-arm64 .
+#       -f base.dockerfile -t base-dev:2.0-arm64 .
 ARG UBI_IMAGE=registry.access.redhat.com/ubi8/ubi:8.10
 FROM ${UBI_IMAGE}
 
-LABEL maintainer="alabanou"
-
-ARG USERNAME=alabanou
+ARG USERNAME=dev
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG DOCKER_GID=999
 # tini is stable at 0.19.0; bump YQ_VERSION per https://github.com/mikefarah/yq/releases
 ARG TINI_VERSION=v0.19.0
-ARG YQ_VERSION=v4.44.6
+ARG YQ_VERSION=v4.54.3
 
 ENV ZSH=/opt/oh-my-zsh \
     EDITOR=vim

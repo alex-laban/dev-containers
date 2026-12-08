@@ -1,112 +1,82 @@
 # syntax=docker/dockerfile:1
-# Dev container: Python 3.15 (current 3.15.x, GIL build) + latest pip +
-# Thrift 0.13 + Node.js 22 / npm + the httpyac CLI on the common dev base.
-# Python is not packaged for el8, so it is compiled from source in a throwaway
-# builder stage and installed under /opt/python/3.15.
-#
-# NOTE: --enable-optimizations (PGO) is deliberately OFF — under qemu/Rosetta
-# emulation on an arm64 builder it multiplies build time for a few % of speed
-# a dev container doesn't need.
-#
-# Build from the repo root (COPY paths reach into airgap/bundle):
+# Corporate Python 3.15.2 (GIL) dev image, linux/amd64.
+# WDW workflow: writable container interpreter, uv sync --inexact, no .venv.
+# Build from the repository root:
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-py3.15.df -t dev-py3.15:1.0 .
-#
-# Native arm64 variant, for running on an Apple Silicon Mac without emulation
-# (needs base-dev:1.0-arm64, see base.dockerfile):
-#   docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
-#       -f dev-py3.15.df --build-arg BASE_IMAGE=base-dev:1.0-arm64 \
-#       -t dev-py3.15:1.0-arm64 .
-ARG BASE_IMAGE=base-dev:1.0
+#       -f dev-py3.15.df -t dev-py3.15:2.0 .
+ARG BASE_IMAGE=base-dev:2.0
 
-# --- builder: compile CPython ------------------------------------------------
+# Compile on UBI 8 to retain the corporate glibc baseline. PGO stays off under
+# emulation. BUILD_JOBS limits memory when building several variants together.
 FROM ${BASE_IMAGE} AS builder
+ARG TARGETARCH
 ARG PY_VERSION=3.15.2
+ARG PY_SHA256=f74e1db0eabd651cd01e4e2a00201bd41866abe74869ab716f9bf33cbbaa0943
+ARG BUILD_JOBS=2
 USER root
-RUN dnf install -y --setopt=install_weak_deps=false \
+RUN test "${TARGETARCH}" = amd64 \
+    && dnf install -y --setopt=install_weak_deps=false \
         gcc gcc-c++ make \
         openssl-devel bzip2-devel libffi-devel zlib-devel xz-devel \
-        sqlite-devel ncurses-devel gdbm-devel expat-devel \
-        "https://vault.centos.org/8-stream/BaseOS/$(uname -m)/os/Packages/readline-devel-7.0-10.el8.$(uname -m).rpm" \
+        sqlite-devel ncurses-devel gdbm-devel expat-devel libuuid-devel \
+        https://vault.centos.org/8-stream/BaseOS/x86_64/os/Packages/readline-devel-7.0-10.el8.x86_64.rpm \
     && dnf clean all
 RUN curl -fsSL "https://www.python.org/ftp/python/${PY_VERSION}/Python-${PY_VERSION}.tgz" \
-        | tar -xz -C /tmp \
+        -o /tmp/python.tgz \
+    && echo "${PY_SHA256}  /tmp/python.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/python.tgz -C /tmp \
     && cd "/tmp/Python-${PY_VERSION}" \
-    # 3.15 no longer falls back to the bundled libmpdec on its own, and UBI 8
-    # has no mpdecimal-devel: without this flag _decimal is silently skipped
-    # and `decimal` runs on the slow pure-Python _pydecimal.
-    && ./configure --prefix=/opt/python/3.15 --with-ensurepip=install \
-        --without-system-libmpdec \
-    && make -j"$(nproc)" \
+    && ./configure --prefix=/opt/python/3.15 --with-ensurepip=install --without-system-libmpdec \
+    && make -j"${BUILD_JOBS}" \
     && make install
 
-# --- thrift compiler: one stage per target arch, picked by --platform ----------
-# amd64 reuses the binary from the vendored airgap bundle. The bundle has no
-# arm64 binary, so there the same 0.13.0 compiler is built from source — recipe
-# as in airgap/vendor.dockerfile (bison/flex come from the CentOS Stream 8 vault).
-FROM ${BASE_IMAGE} AS thrift-amd64
-COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
-FROM ${BASE_IMAGE} AS thrift-arm64
-ARG THRIFT_VERSION=0.13.0
-USER root
-RUN printf '%s\n' \
-        '[cs8-appstream-vault]' \
-        'name=CentOS Stream 8 AppStream (vault)' \
-        'baseurl=https://vault.centos.org/8-stream/AppStream/$basearch/os/' \
-        'gpgcheck=0' \
-        'enabled=1' \
-        > /etc/yum.repos.d/centos-stream8-vault.repo \
-    && dnf install -y --setopt=install_weak_deps=false \
-        gcc-c++ make automake libtool bison flex pkgconfig diffutils \
-    && dnf clean all
-WORKDIR /tmp/thrift
-RUN curl -fsSL "https://archive.apache.org/dist/thrift/${THRIFT_VERSION}/thrift-${THRIFT_VERSION}.tar.gz" \
-        | tar -xz --strip-components=1 \
-    && ./configure --disable-debug --disable-libs --disable-tests --disable-tutorial \
-    && make -j"$(nproc)" \
-    && make install \
-    # --disable-debug still compiles with -g; strip takes the binary from ~150M to ~5M
-    && strip /usr/local/bin/thrift \
-    && thrift --version
-
-FROM thrift-${TARGETARCH} AS thrift
-
-# --- final -------------------------------------------------------------------
 FROM ${BASE_IMAGE}
-ARG USERNAME=alabanou
+ARG USERNAME=dev
 ARG NODE_STREAM=22
 ARG HTTPYAC_VERSION=6.16.7
 USER root
-
-# runtime libs for the compiled stdlib modules (most are already in the base;
-# the explicit list keeps this correct even if the base slims down), plus
-# Node.js + npm from the el8 module stream. The default stream is Node 10 and
-# httpyac needs >= 18; 22 is the newest stream UBI 8 actually ships packages
-# for (nodejs:24 is listed by `dnf module list` but its RPMs are not in UBI).
+# Node 22 is the supported stream available as RPMs in the UBI 8 repositories.
 RUN dnf module enable -y "nodejs:${NODE_STREAM}" \
     && dnf install -y --setopt=install_weak_deps=false \
-        sqlite-libs gdbm-libs libffi xz-libs bzip2-libs expat readline zlib \
+        sqlite-libs gdbm-libs libffi xz-libs bzip2-libs expat readline zlib libuuid \
         nodejs npm \
     && dnf clean all && rm -rf /var/cache/dnf
 
 COPY --from=builder /opt/python/3.15 /opt/python/3.15
-ENV PATH="/opt/python/3.15/bin:${PATH}"
+COPY --from=uv /uv /uvx /usr/local/bin/
+COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
+COPY python-tools.requirements.txt /opt/dev-tools/python-tools.requirements.txt
 
-# Thrift: the pip library for the code your services import, the compiler binary
-# (from the thrift stage above) for generating it.
-# pip is upgraded to whatever is latest at build time (deliberately unpinned).
-# httpyac is installed globally (/usr/local/bin/httpyac); npm's cache is pointed
-# at /tmp because its default is $HOME/.npm, i.e. root-owned files in /local.
-COPY --from=thrift /usr/local/bin/thrift /usr/local/bin/thrift
-RUN ln -sfn python3 /opt/python/3.15/bin/python \
-    && pip3 install --no-cache-dir --upgrade pip \
-    && python3 --version && pip3 --version && thrift --version \
-    && pip3 install --no-cache-dir thrift==0.13.0 \
+ENV PATH="/opt/python/3.15/bin:${PATH}" \
+    UV_PYTHON=/opt/python/3.15/bin/python3 \
+    UV_PROJECT_ENVIRONMENT=/opt/python/3.15 \
+    UV_SYSTEM_PYTHON=1 \
+    UV_NO_SYNC=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_SYSTEM_CERTS=true
+
+# Keep dependencies and tools inside this interpreter, as in WDW. Inexact sync
+# preserves pip, Thrift and image tools absent from a project's own uv.lock.
+RUN ln -sfn python3.15 /opt/python/3.15/bin/python3 \
+    && ln -sfn python3 /opt/python/3.15/bin/python \
+    && ln -sfn pip3 /opt/python/3.15/bin/pip \
+    && uv pip install --python "${UV_PYTHON}" --no-cache \
+        -r /opt/dev-tools/python-tools.requirements.txt \
     && npm install -g --cache /tmp/npm-cache "httpyac@${HTTPYAC_VERSION}" \
+    && test "$(thrift --version)" = "Thrift version 0.22.0" \
+    && python3 -c 'import ssl, ctypes, sqlite3, lzma, bz2, readline, _decimal, uuid; import coverage, grimp; import sys; assert sys._is_gil_enabled() is True; print(sys.version)' \
+    && uv --version && ruff --version && ty --version \
+    && just --version && prek --version && pytest --version \
     && node --version && npm --version && httpyac --version \
-    # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
-    # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
+    && chown -R "${USERNAME}:${USERNAME}" \
+        /opt/python/3.15/bin \
+        /opt/python/3.15/lib/python3.15/site-packages \
+    && mkdir -p /work \
+    && chown "${USERNAME}:${USERNAME}" /work \
     && rm -rf /tmp/npm-cache /local/.npm /local/.cache
 
 USER ${USERNAME}
+WORKDIR /work

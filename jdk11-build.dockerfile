@@ -11,8 +11,8 @@
 #
 # Toolchain (all installed offline):
 #   - OpenJDK 11 (java-11-openjdk-devel)
-#   - Apache Maven 3.6.3
-#   - Apache Thrift compiler 0.13.0
+#   - Apache Maven 3.10.2
+#   - Apache Thrift compiler 0.22.0
 #   - Docker CLI (for Testcontainers, docker-outside-of-docker — see note below)
 #
 # UBI_IMAGE MUST point at your internal registry's ubi8 image, and its tag should
@@ -50,7 +50,7 @@ FROM --platform=${TARGET_PLATFORM} ${UBI_IMAGE}
 
 LABEL maintainer="alabanou"
 
-ARG MAVEN_VERSION=3.6.3
+ARG MAVEN_VERSION=3.10.2
 ARG USERNAME=alabanou
 ARG USER_UID=1000
 ARG USER_GID=1000
@@ -74,15 +74,16 @@ RUN dnf -y --disablerepo='*' --nogpgcheck --setopt=install_weak_deps=false \
 # Point JAVA_HOME at a stable symlink independent of the exact JDK build string.
 RUN ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /usr/lib/jvm/java-11
 
-# --- Apache Maven 3.6.3 (vendored tarball) ----------------------------------
-COPY airgap/bundle/apache-maven-*-bin.tar.gz /tmp/
-RUN tar -xzf /tmp/apache-maven-*-bin.tar.gz -C /opt \
+# --- Apache Maven 3.10.2 (vendored tarball) ----------------------------------
+COPY airgap/bundle/apache-maven-${MAVEN_VERSION}-bin.tar.gz /tmp/
+RUN tar -xzf "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -C /opt \
     && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
-    && rm -f /tmp/apache-maven-*-bin.tar.gz
+    && rm -f "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
 
-# --- Thrift 0.13.0 compiler (vendored binary) -------------------------------
+# --- Thrift 0.22.0 compiler (vendored binary) -------------------------------
 COPY airgap/bundle/thrift /usr/local/bin/thrift
-RUN chmod 0755 /usr/local/bin/thrift
+RUN chmod 0755 /usr/local/bin/thrift \
+    && test "$(thrift --version)" = "Thrift version 0.22.0"
 
 # --- Non-root dev user with docker-socket + passwordless sudo ---------------
 RUN groupadd --gid "${USER_GID}" "${USERNAME}" \

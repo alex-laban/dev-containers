@@ -12,8 +12,8 @@ cd airgap
 This produces `airgap/bundle/` containing:
 
 - `rpms/*.rpm` — every RPM plus transitive deps (OpenJDK 11, docker CLI, git/sudo/zsh/procps-ng, ...), resolved against UBI 8.10.
-- `apache-maven-3.6.3-bin.tar.gz` — the Maven distribution.
-- `thrift` — the Thrift 0.13 compiler, prebuilt as a stripped linux/x86_64 binary.
+- `apache-maven-3.10.2-bin.tar.gz` — the Maven distribution.
+- `thrift` — the Thrift 0.22 compiler, prebuilt as a stripped linux/x86_64 binary.
 - `SHA256SUMS` — checksums for transfer verification.
 
 Everything is built for `linux/amd64` regardless of host arch (works from Apple Silicon). Override the base tag if your registry serves a different one: `UBI_IMAGE=registry.access.redhat.com/ubi8/ubi:8.10 ./fetch.sh` — keep it identical to the ubi8 tag in step 2 so the offline RPM install matches the base's already-installed packages.

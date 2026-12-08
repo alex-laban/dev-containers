@@ -2,7 +2,7 @@
   "name": "WW · Java 25 (OpenJDK + Maven)",
 
   // Reuse the pre-built base image (build it with docker/java25.dockerfile).
-  "image": "ww-java25-dev:0.1",
+  "image": "ww-java25-dev:0.2",
 
   "workspaceFolder": "/work",
   "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind,consistency=cached",

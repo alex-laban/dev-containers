@@ -2,7 +2,7 @@
 
 # ======================================================================
 # Wafer-Weave base image: OpenJDK 25 (LTS) + Maven for dev
-# Image tag: ww-java25-dev:0.1
+# Image tag: ww-java25-dev:0.2
 #
 # Mirrors the conventions of docker/py314.dockerfile on purpose: same user
 # (alab, home /local), same workdir (/work), same zsh/oh-my-zsh skel + entrypoint.
@@ -13,18 +13,18 @@
 #
 # Cross-architecture (same as the Python image):
 #   docker buildx build --platform linux/arm64 -f docker/java25.dockerfile \
-#     -t ww-java25-dev:0.1 docker/
+#     -t ww-java25-dev:0.2 docker/
 #   docker buildx build --platform linux/amd64 -f docker/java25.dockerfile \
-#     -t ww-java25-dev:0.1-amd64 docker/
+#     -t ww-java25-dev:0.2-amd64 docker/
 # ======================================================================
 
 # ---- pinned versions (reproducibility) -------------------------------
 ARG DEBIAN_BASE=debian:bookworm-slim
 ARG JDK_IMAGE=eclipse-temurin:25-jdk
-ARG MAVEN_VERSION=3.9.16
+ARG MAVEN_VERSION=3.10.2
 # SHA512 published by Apache alongside the binary tarball:
-#   https://downloads.apache.org/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.tar.gz.sha512
-ARG MAVEN_SHA512=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
+#   https://downloads.apache.org/maven/maven-3/3.10.2/binaries/apache-maven-3.10.2-bin.tar.gz.sha512
+ARG MAVEN_SHA512=57d2db6b37e7582119137ade544557bba741b29e62109ef81539a2bdfd6d0e641fdd5d8edb014af1816d0510deac6fac8f347433b3a1aa36316ba85aa77b8119
 
 # ======================================================================
 # Stage 1: jdk — official Temurin build, used only as a source to copy from
@@ -100,7 +100,7 @@ RUN adduser --disabled-password --gecos "" --shell /bin/zsh --home /local alab \
 
 # ZSH tooling (oh-my-zsh installer is version-pinned -> reproducible).
 RUN if [ "${INSTALL_OHMYZSH}" = "true" ]; then \
-        sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.1.5/zsh-in-docker.sh)" -- -t robbyrussell || true; \
+        sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.2.1/zsh-in-docker.sh)" -- -t robbyrussell || true; \
     fi
 
 # Stage a COMPLETE oh-my-zsh (zsh-in-docker installs the framework into /root)

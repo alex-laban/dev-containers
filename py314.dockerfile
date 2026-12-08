@@ -2,7 +2,7 @@
 
 # ======================================================================
 # Wafer-Weave base image: free-threaded (no-GIL) CPython 3.14 for dev
-# Image tag: ww-python3.14_nogil-dev:0.1
+# Image tag: ww-python3.14_nogil-dev:0.2
 #
 # Two-stage build:
 #   1) builder  - compiles CPython 3.14 from source with --disable-gil + PGO
@@ -17,10 +17,10 @@
 # if the emulated PGO build is too slow). Examples:
 #   # native (Apple Silicon -> arm64):
 #   docker buildx build --platform linux/arm64 -f docker/py314.dockerfile \
-#     -t ww-python3.14_nogil-dev:0.1 docker/
+#     -t ww-python3.14_nogil-dev:0.2 docker/
 #   # cross to x86_64:
 #   docker buildx build --platform linux/amd64 -f docker/py314.dockerfile \
-#     -t ww-python3.14_nogil-dev:0.1-amd64 docker/
+#     -t ww-python3.14_nogil-dev:0.2-amd64 docker/
 # ======================================================================
 
 # ---- pinned versions (reproducibility) -------------------------------
@@ -30,7 +30,7 @@ ARG PYTHON_VERSION=3.14.6
 #   https://www.python.org/downloads/release/python-3146/
 # Update this hash whenever PYTHON_VERSION changes (they are pinned together).
 ARG PYTHON_TARBALL_SHA256=74d0d71d0600e477651a077101d6e62d1e2e69b8e992ba18c993dd643b7ba222
-ARG UV_VERSION=0.9.7
+ARG UV_VERSION=0.13.13
 ARG ENABLE_PGO=true
 
 # ======================================================================
@@ -172,7 +172,7 @@ RUN adduser --disabled-password --gecos "" --shell /bin/zsh --home /local alab \
 
 # ZSH tooling (oh-my-zsh installer is version-pinned -> reproducible).
 RUN if [ "${INSTALL_OHMYZSH}" = "true" ]; then \
-        sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.1.5/zsh-in-docker.sh)" -- -t robbyrussell || true; \
+        sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v1.2.1/zsh-in-docker.sh)" -- -t robbyrussell || true; \
     fi
 
 # Stage a COMPLETE oh-my-zsh (zsh-in-docker installs the framework into /root)

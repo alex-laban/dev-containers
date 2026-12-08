@@ -8,11 +8,11 @@
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
 #       -f jdk8-build.dockerfile \
 #       --build-arg UBI_IMAGE=registry.internal.example.com/ubi8/ubi:8.10 \
-#       -t alexlaban/jdk8-mvn3.6.3:latest .
+#       -t alexlaban/jdk8-mvn3.10.2:latest .
 #
 # Toolchain (all installed offline):
 #   - OpenJDK 8 (java-1.8.0-openjdk-devel)
-#   - Apache Maven 3.6.3
+#   - Apache Maven 3.10.2
 #   - Docker CLI (for Testcontainers, docker-outside-of-docker — see note below)
 # NOTE: unlike the JDK 11 image this ships NO Thrift compiler.
 #
@@ -50,7 +50,7 @@ FROM --platform=${TARGET_PLATFORM} ${UBI_IMAGE}
 
 LABEL maintainer="alabanou"
 
-ARG MAVEN_VERSION=3.6.3
+ARG MAVEN_VERSION=3.10.2
 ARG USERNAME=alabanou
 ARG USER_UID=1000
 ARG USER_GID=1000
@@ -75,11 +75,11 @@ RUN dnf -y --disablerepo='*' --nogpgcheck --setopt=install_weak_deps=false \
 # Point JAVA_HOME at a stable symlink independent of the exact JDK build string.
 RUN ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /usr/lib/jvm/java-8
 
-# --- Apache Maven 3.6.3 (vendored tarball) ----------------------------------
-COPY airgap/bundle-jdk8/apache-maven-*-bin.tar.gz /tmp/
-RUN tar -xzf /tmp/apache-maven-*-bin.tar.gz -C /opt \
+# --- Apache Maven 3.10.2 (vendored tarball) ----------------------------------
+COPY airgap/bundle-jdk8/apache-maven-${MAVEN_VERSION}-bin.tar.gz /tmp/
+RUN tar -xzf "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -C /opt \
     && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
-    && rm -f /tmp/apache-maven-*-bin.tar.gz
+    && rm -f "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
 
 # --- Non-root dev user with docker-socket + passwordless sudo ---------------
 RUN groupadd --gid "${USER_GID}" "${USERNAME}" \

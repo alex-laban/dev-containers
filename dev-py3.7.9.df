@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Dev container: Python 3.7.9 + Thrift 0.13 on the common dev base.
+# Dev container: Python 3.7.9 + Thrift 0.22 on the common dev base.
 # 3.7.9 exists in no el8 repo, so it is compiled from source in a throwaway
 # builder stage (gcc and the -devel headers never reach the final image) and
 # installed under /opt/python/3.7.9.
@@ -10,8 +10,8 @@
 #
 # Build from the repo root (COPY paths reach into airgap/bundle):
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-py3.7.9.df -t dev-py3.7.9:1.0 .
-ARG BASE_IMAGE=base-dev:1.0
+#       -f dev-py3.7.9.df -t dev-py3.7.9:1.1 .
+ARG BASE_IMAGE=base-dev:2.0
 
 # --- builder: compile CPython ------------------------------------------------
 FROM ${BASE_IMAGE} AS builder
@@ -67,7 +67,7 @@ RUN curl -fsSL "https://github.com/uxlfoundation/oneTBB/releases/download/v${TBB
 
 # --- final -------------------------------------------------------------------
 FROM ${BASE_IMAGE}
-ARG USERNAME=alabanou
+ARG USERNAME=dev
 ARG PY_VERSION=3.7.9
 USER root
 
@@ -99,7 +99,8 @@ ENV PATH="/opt/python/${PY_VERSION}/bin:${PATH}"
 COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
 RUN ln -sfn python3 "/opt/python/${PY_VERSION}/bin/python" \
     && python3 --version && pip3 --version && thrift --version \
-    && pip3 install --no-cache-dir thrift==0.13.0 \
+    && test "$(thrift --version)" = "Thrift version 0.22.0" \
+    && pip3 install --no-cache-dir thrift==0.22.0 \
     # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
     # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
     && rm -rf /local/.cache

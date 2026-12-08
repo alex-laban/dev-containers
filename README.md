@@ -1,40 +1,48 @@
 # Dev-container images on UBI 8
 
-Two image families live in this repo:
+The current corporate release targets **Docker Engine inside WSL, `linux/amd64`**.
+Build online, then transfer the images or push them to the internal registry.
+The dev container uses the WSL host's Engine through `/var/run/docker.sock`.
 
-1. **The dev-container family** — a common base (`base-dev`) plus thin per-toolchain
-   images derived from it (`dev-jdk*`, `dev-py*`). Built on an internet-connected
-   machine, then pushed to the internal registry.
-2. **The air-gapped build images** (`jdk*-build.dockerfile` + `airgap/`) — the older,
-   fully offline lineage: every artifact is pre-vendored into `airgap/bundle*/` and
-   the image builds with zero network access. See [airgap/README.md](airgap/README.md).
+## Corporate release 2.0
 
-## Repo layout
+| Image | Runtime | Recipe |
+|---|---|---|
+| `base-dev:2.0` | UBI 8.10, user `dev`, HOME `/local`, zsh, Docker CLI/Compose, tini, yq | `base.dockerfile` |
+| `dev-jdk21:2.0` | Temurin OpenJDK **21.0.13.1+2**, Maven 3.10.2, Kotlin 2.5.0, Thrift 0.22.0 | `dev-jdk21.df` |
+| `dev-py3.14:2.0` | Python **3.14.10**, GIL enabled | `dev-py3.14.df` |
+| `dev-py3.14-nogil:2.0` | Python **3.14.10**, free-threaded | `dev-py3.14-nogil.df` |
+| `dev-py3.15:2.0` | Python **3.15.2**, GIL enabled | `dev-py3.15.df` |
+| `dev-py3.15-nogil:2.0` | Python **3.15.2**, free-threaded | `dev-py3.15-nogil.df` |
 
-| File | What it is |
-|---|---|
-| `base.dockerfile` | Common dev-container base → `base-dev:1.0` |
-| `dev-jdk8.df` | JDK 8 (latest el8, 8u502) + Maven 3.6.3 → `dev-jdk8:1.0` |
-| `dev-jdk11.df` | JDK 11 + Maven 3.6.3 + Thrift 0.13 → `dev-jdk11:1.0` |
-| `dev-jdk21.df` | Temurin JDK 21.0.2 + Maven 3.9.11 + Kotlin 2.1.0 + Thrift 0.22 → `dev-jdk21:1.0` |
-| `dev-jdk25.df` | Temurin JDK 25 + Maven 3.6.3 + Thrift 0.13 → `dev-jdk25:1.0` |
-| `dev-py3.12.df` | Python 3.12 (el8 pkg) + Thrift 0.13 → `dev-py3.12:1.0` |
-| `dev-py3.7.9.df` | Python 3.7.9 (source build) + Thrift 0.13 → `dev-py3.7.9:1.0` |
-| `dev-py3.14.df` | Python 3.14.x (source build) + latest pip + Thrift 0.13 + Node.js 22 / npm + httpyac → `dev-py3.14:1.1` |
-| `dev-py3.15.df` | Python 3.15.x (source build) + latest pip + Thrift 0.13 + Node.js 22 / npm + httpyac → `dev-py3.15:1.0` |
-| `dev-py3.14-nogil.df` | Python 3.14.x free-threaded (`--disable-gil`) + Thrift 0.13 → `dev-py3.14-nogil:1.0` |
-| `docker-entrypoint.sh` | Runtime docker-socket GID alignment (shared by ALL images) |
-| `dev-entrypoint.sh` | Home-dir seeding/ownership for the bind-mounted `/local` (base family only) |
-| `jdk11-build.dockerfile`, `jdk8-build.dockerfile` | Air-gapped lineage (see `airgap/`) |
+These are the stable Python patch releases checked on 2026-12-07. Versions and
+source checksums are pinned in the recipes; the `2.0` tags do not float to a new
+Python release during a later build.
 
-Naming convention: dockerfile `dev-X.df` ⇒ image `dev-X:1.0`; the tag is bumped when
-the file changes (the current tag is in the table and in each file's header).
+All four Python images contain the same WDW-based tools, pinned with their
+transitive dependencies in `python-tools.requirements.txt`:
+
+- uv **0.13.13**, Ruff **0.17.6**, ty **1.3.0**, just **1.59.0**, prek **0.6.1**;
+- pytest **9.2.0**, pytest-asyncio **1.5.0**, pytest-xdist **3.8.0**, coverage **7.18.0**;
+- hatchling **1.33.0**, editables **0.6**, import-linter **2.17**, pip **26.3**, Thrift **0.22.0**;
+- Node.js 22, npm and httpyac 6.16.7.
+
+The interpreters live under `/opt/python/3.14`, `/opt/python/3.14-nogil`,
+`/opt/python/3.15`, and `/opt/python/3.15-nogil`. `python`, `python3`, `pip`, and
+`pip3` on PATH select that image's interpreter. CPython build tools stay in the
+builder stage; the development images contain the installed interpreter and
+runtime libraries.
+
+Other `dev-jdk*.df` / `dev-py*.df` recipes remain available. The older offline
+JDK 8/11 images and their vendored RPMs are described in
+[airgap/README.md](airgap/README.md). `java25.dockerfile` and `py314.dockerfile`
+are the separate Debian lineage.
 
 ## The base image (`base.dockerfile`)
 
 Everything every dev container shares:
 
-- **Non-root user** (`USERNAME` build arg, default `alabanou`, UID/GID 1000) with
+- **Non-root user** (`USERNAME` build arg, default `dev`, UID/GID 1000) with
   **passwordless sudo** (`NOPASSWD:SETENV`).
 - **HOME = `/local`** — designed to be a **host bind mount** (vscode-server lives
   there and survives container recreation).
@@ -50,66 +58,40 @@ Everything every dev container shares:
 - `tree` is the one tool absent from all UBI 8 repos — its RPM comes from the
   CentOS Stream 8 vault (binary-compatible with UBI 8).
 
-### Build
+### Build and verify
 
-Always from the repo root (COPY paths resolve from here):
+From the repository root, on a connected machine with Docker Engine and buildx:
+
+```bash
+./build-corporate.sh
+```
+
+The script builds the base and all five images for **`linux/amd64`**, with
+`--provenance=false --sbom=false`, then runs integration checks with the host's
+Docker socket mounted. `BUILD_JOBS=2` limits each CPython compilation's memory
+use. Local overrides do not need to appear in Git:
+
+```bash
+DEV_USER=dev DEV_UID=1000 DEV_GID=1000 IMAGE_TAG=2.0 ./build-corporate.sh
+```
+
+To build one image after the base exists:
 
 ```bash
 docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-    -f base.dockerfile -t base-dev:1.0 .
+    -f dev-py3.15-nogil.df -t dev-py3.15-nogil:2.0 .
 ```
 
-Then any derived image, e.g.:
+`./check-corporate-images.sh` repeats the runtime checks without rebuilding.
+It checks the non-root user, Docker socket access after the GID fix, PATH after
+sudo re-exec, the Python version and actual GIL state, offline uv sync without a
+venv, Ruff/ty/pytest/coverage, wheel builds, and Thrift generation/serialization.
+The Java check compiles and runs Java and Kotlin programs.
 
-```bash
-docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-    -f dev-jdk11.df -t dev-jdk11:1.0 .
-```
-
-All derived files take `--build-arg BASE_IMAGE=...` (default `base-dev:1.0`) —
-point it at the internal-registry copy once the base is pushed.
-
-### Native arm64 build (Apple Silicon)
-
-The default target is `linux/amd64`. To run a dev container on an arm64 Mac
-without emulation, `base.dockerfile` and `dev-py3.15.df` also build for
-`linux/arm64` — under separate `-arm64` tags, so the amd64 images stay untouched:
-
-```bash
-docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
-    -f base.dockerfile -t base-dev:1.0-arm64 .
-docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
-    -f dev-py3.15.df --build-arg BASE_IMAGE=base-dev:1.0-arm64 -t dev-py3.15:1.0-arm64 .
-```
-
-The other `dev-*.df` files are still amd64-only: they hardcode x86_64 RPM URLs
-and copy the amd64 Thrift binary from `airgap/bundle/`.
-
-Derived-image notes:
-
-- **dev-jdk8**: "latest JDK 8" per el8 repos = `1.8.0.502` (Red Hat numbering runs
-  ahead of Temurin's 8uXXX). No Thrift in this one.
-- **dev-jdk21**: the one JDK image that takes nothing from `airgap/bundle/` (the
-  bundle is pinned to Maven 3.6.3 / Thrift 0.13). The JDK (pinned to exactly
-  21.0.2 = Temurin 21.0.2+13, not the el8 package, which tracks the current
-  21.0.x), Maven and `kotlinc` are downloaded and checked against checksums
-  pinned in the file; the Thrift 0.22 compiler is built from source in a builder
-  stage.
-- **dev-jdk25**: el8 repos stop at JDK 21, so this is an Eclipse Temurin tarball
-  fetched from the Adoptium API (`/latest/25/ga` → currently 25.0.3+9).
-- **dev-py3.12**: the only Python of the series packaged for el8.
-- **dev-py3.7.9 / 3.14 / 3.15 / 3.14-nogil**: compiled from source in a throwaway builder
-  stage; installed under `/opt/python/<ver>`; PGO (`--enable-optimizations`) is OFF
-  on purpose — under emulation it multiplies build time for a few % of runtime.
-  The nogil build installs as `python3.14t`, with `python3`/`python` symlinks, and
-  asserts `sys._is_gil_enabled() == False` at build time.
-- **dev-py3.15**: configured with `--without-system-libmpdec` — 3.15 dropped the
-  implicit fallback to the bundled libmpdec, and without the flag `_decimal` is
-  silently skipped. On arm64 the Thrift 0.13 compiler is built from source in a
-  builder stage (the bundle binary is amd64-only).
-- Except in dev-jdk21, Maven and the Thrift compiler binary are reused from
-  `airgap/bundle/` (local, checksummed). Python images also
-  `pip install thrift==0.13.0`.
+The Docker CLI currently resolves to **26.1.3** from the CentOS 8 Docker
+repository. It is not the latest upstream CLI; the socket/API integration is
+checked against the available Engine. Vendored RPM snapshots are refreshed
+separately from `airgap/fetch*.sh`.
 
 ## Runtime
 
@@ -119,7 +101,7 @@ Typical run (dev container):
 docker run -it \
     -v /path/on/host/home:/local \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    dev-jdk11:1.0
+    dev-jdk21:2.0
 ```
 
 ### Entrypoint chain (do not override)
@@ -145,12 +127,59 @@ tini (PID 1) → dev-entrypoint.sh → docker-entrypoint.sh → CMD (zsh)
   break the sudo re-exec; there (and only there) fall back to
   `--group-add $(stat -c %g /var/run/docker.sock)`.
 
+## Python projects: WDW workflow
+
+There is **no project `.venv` inside these containers**. Each image sets
+`UV_PYTHON` and `UV_PROJECT_ENVIRONMENT` to its installed Python prefix. The
+regular container user owns its `bin` and `site-packages`, so installing project
+dependencies does not require sudo.
+
+Keep project dependencies and tool settings in `pyproject.toml`, commit
+`uv.lock`, and sync explicitly:
+
+```bash
+uv sync --locked --inexact --all-packages
+uv run ruff check
+uv run ruff format --check
+uv run ty check
+uv run pytest
+```
+
+For a single package, omit `--all-packages`. WDW's `just sync` uses the same
+inexact sync, while `just lint`, `just test`, `just cov`, `just build` and
+`just hooks` stay in each project's own `justfile`. Hook installation remains an
+explicit project action (`prek install`).
+
+`--inexact` preserves pip, Thrift and preinstalled image tools that are not in a
+project's lockfile. An exact `uv sync` can remove them. `UV_NO_SYNC=1` disables
+automatic sync by `uv run`/`uv add`/`uv remove`; after changing dependencies or
+pulling a new lockfile, run the sync command above. `UV_PYTHON_DOWNLOADS=never`
+keeps uv on the image's interpreter. A removed project dependency remains
+installed until explicitly uninstalled or the container is recreated.
+
+For VS Code on WSL, copy [examples/corporate-python](examples/corporate-python)
+into the project's `.devcontainer/`. Copy `.env.example` to `.env`, set
+`DEV_IMAGE` to one of the four Python images and set a project-specific WSL
+home directory, for example `/home/your-user/dev_home/project`. Keep `.env` out
+of Git. The example mounts `/work`, persistent `/local`, and the WSL Engine
+socket, preserves the entrypoint and configures Pylance, Ruff and ty as in WDW.
+The image UID/GID stays fixed (1000 by default), preserving ownership of the
+writable interpreter. If the WSL workspace owner uses another UID/GID, build
+with matching `DEV_UID`/`DEV_GID` values.
+
+Corporate indexes/proxy settings belong in runtime environment or the user's
+persisted uv/pip configuration, not in the image. uv uses the system CA store
+(`UV_SYSTEM_CERTS=true`); an approved corporate CA can be installed in
+`/etc/pki/ca-trust/source/anchors/` followed by `update-ca-trust` in a derived
+image. No internal index URL, credentials, or personal home path is baked in.
+The image already runs its tools without internet; syncing additional project
+packages requires their configured source or a prepared cache.
+
 ## Hard-won gotchas (read before touching the Dockerfiles)
 
 ### 1. Building amd64 images on Apple Silicon
 
-The deployment target is `linux/amd64` (there is no "darwin" image; containers
-are Linux; for the native arm64 variant see "Native arm64 build" above). In the
+The deployment target is `linux/amd64` (containers are Linux). In the
 `base-dev` family the architecture is set by **one knob**: `--platform` on the
 CLI. It selects the base layers and stamps the output index; the Dockerfiles
 carry no `FROM --platform`.

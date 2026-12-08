@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Dev container: JDK 25 + Maven 3.6.3 + Thrift 0.13 on the common dev base —
+# Dev container: JDK 25 + Maven 3.10.2 + Thrift 0.22 on the common dev base —
 # same shape as dev-jdk11, different JDK. el8 repos stop at JDK 21, so this one
 # comes as an Eclipse Temurin tarball from the Adoptium API (the /latest/25/ga
 # URL always resolves to the current 25.x GA build; pin a concrete version by
@@ -7,12 +7,12 @@
 #
 # Build from the repo root (COPY paths reach into airgap/bundle):
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-jdk25.df -t dev-jdk25:1.0 .
-ARG BASE_IMAGE=base-dev:1.0
+#       -f dev-jdk25.df -t dev-jdk25:1.1 .
+ARG BASE_IMAGE=base-dev:2.0
 FROM ${BASE_IMAGE}
 
-ARG USERNAME=alabanou
-ARG MAVEN_VERSION=3.6.3
+ARG USERNAME=dev
+ARG MAVEN_VERSION=3.10.2
 ARG ADOPTIUM_URL="https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jdk/hotspot/normal/eclipse"
 
 USER root
@@ -33,6 +33,7 @@ COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
 RUN tar -xzf "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -C /opt \
     && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
     && rm -f "/tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+    && test "$(thrift --version)" = "Thrift version 0.22.0" \
     # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
     # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
     && rm -rf /local/.cache

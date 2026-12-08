@@ -3,7 +3,7 @@
 
   // Reuse the pre-built base image directly (do NOT rebuild here — the PGO
   // Python compile takes ~12 min; build it once with docker/py314.dockerfile).
-  "image": "ww-python3.14_nogil-dev:0.1",
+  "image": "ww-python3.14_nogil-dev:0.2",
 
   // The image is organized around /work (WORKDIR) and user alab (home /local).
   "workspaceFolder": "/work",

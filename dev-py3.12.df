@@ -1,15 +1,15 @@
 # syntax=docker/dockerfile:1
-# Dev container: Python 3.12 (el8 package) + Thrift 0.13 on the common dev base.
+# Dev container: Python 3.12 (el8 package) + Thrift 0.22 on the common dev base.
 # The only python of the series that installs straight from UBI 8 repos — the
 # others (3.7.9, 3.14, 3.14-nogil) are source builds.
 #
 # Build from the repo root (COPY paths reach into airgap/bundle):
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-py3.12.df -t dev-py3.12:1.0 .
-ARG BASE_IMAGE=base-dev:1.0
+#       -f dev-py3.12.df -t dev-py3.12:1.1 .
+ARG BASE_IMAGE=base-dev:2.0
 FROM ${BASE_IMAGE}
 
-ARG USERNAME=alabanou
+ARG USERNAME=dev
 
 USER root
 
@@ -26,8 +26,9 @@ RUN dnf install -y --setopt=install_weak_deps=false \
 # Thrift: the pip library for the code your services import, the compiler binary
 # (reused from the vendored airgap bundle) for generating it.
 COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
-RUN python3.12 -m pip install --no-cache-dir thrift==0.13.0 \
-    && thrift --version && python3 --version \
+RUN python3.12 -m pip install --no-cache-dir thrift==0.22.0 \
+    && thrift --version \
+    && test "$(thrift --version)" = "Thrift version 0.22.0" && python3 --version \
     # Rosetta drops a root-owned cache into $HOME (=/local) during emulated root
     # steps when building on Apple Silicon — keep this rm in the LAST root RUN.
     && rm -rf /local/.cache
