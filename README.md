@@ -14,12 +14,13 @@ The dev container uses the WSL host's Engine through `/var/run/docker.sock`.
 | `dev-py3.14-nogil:2.1` | Python **3.14.10**, free-threaded | `dev-py3.14-nogil.df` |
 | `dev-py3.15:2.1` | Python **3.15.2**, GIL enabled | `dev-py3.15.df` |
 | `dev-py3.15-nogil:2.1` | Python **3.15.2**, free-threaded | `dev-py3.15-nogil.df` |
+| `dev-all:2.1` | Python 3.15 GIL, JDK 25, Maven, Thrift, Go, Rust, GCC toolchain | `dev-all.df` |
 
 These are the stable Python patch releases checked on 2026-12-07. Versions and
 source checksums are pinned in the recipes; the `2.1` tags do not float to a new
 Python release during a later build.
 
-All four Python images contain the same WDW-based tools, pinned with their
+The four focused Python images contain the same WDW-based tools, pinned with their
 transitive dependencies in `python-tools.requirements.txt`:
 
 - uv **0.13.13**, Ruff **0.17.6**, ty **1.3.0**, just **1.59.0**, prek **0.6.1**;
@@ -60,6 +61,60 @@ JDK 8/11 images and their vendored RPMs are described in
 [airgap/README.md](airgap/README.md). `java25.dockerfile` and `py314.dockerfile`
 are the separate Debian lineage.
 
+## Combined development image (`dev-all.df`)
+
+`dev-all:2.1` extends `dev-py3.15:2.1`, including its shared CPython, Boost 1.90
+and native wheel dependencies. It adds these stable tools, checked on
+**2026-12-11** and pinned in the recipe:
+
+| Tool | Version |
+|---|---|
+| Python, GIL enabled | 3.15.2 |
+| Eclipse Temurin JDK | 25.0.5.1+2 |
+| Apache Maven | 3.10.3 |
+| Apache Thrift compiler, C++ and Python runtimes | 0.25.0 |
+| Go | 1.27.5 |
+| Rust toolchain, including Cargo, rustfmt, Clippy, rust-analyzer | 1.100.1 |
+| GCC / G++ | 16.2.1, GCC Toolset 16 for UBI 8 |
+| uv / Ruff / ty | 0.13.14 / 0.17.7 / 1.4.0 |
+| CMake / Ninja / ccache | 4.5.1 / 1.13.2 / 4.14.4 |
+
+The C/C++ toolchain includes the matching Toolset 16 Binutils (2.46) and GDB
+(17.2), development headers, AddressSanitizer and UndefinedBehaviorSanitizer,
+plus UBI's Make, Autoconf, Automake, Libtool and pkg-config. Flex comes from a
+fixed CentOS Stream 8 vault RPM URL; Bison 3.8.2 is built from verified GNU
+sources because Thrift 0.25 requires options absent from EL8's Bison. GCC is already on PATH;
+terminals and build commands do not require `scl enable`.
+Boost 1.90 headers match the inherited libraries; `BOOST_ROOT`,
+`CMAKE_PREFIX_PATH` and `CPATH` expose them to CMake and compiler commands.
+
+JDK, Maven, Go, ccache, Thrift sources and the selected Rust components are
+checked against pinned upstream checksums. Rust lives under `/opt/rust`, Go
+under `/opt/go`, and Thrift (including C++ headers/libraries and pkg-config
+metadata) under `/opt/thrift`. These installed tools remain available when
+`/local` is mounted. Cargo, Go and Maven keep their normal per-user caches
+under `/local`.
+Commands installed with `cargo install` or `go install` are also on PATH.
+
+Build after the Python 3.15 image exists:
+
+```bash
+docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+    -f dev-all.df -t dev-all:2.1 .
+```
+
+The existing `examples/corporate-python` Dev Container configuration works
+with this image by setting `DEV_IMAGE=dev-all:2.1` in its `.env`.
+
+`tests/smoke-all.sh` checks Java/Maven compilation, Go with CGO, offline Cargo
+tests plus rustfmt/Clippy, C++23 with CMake/Ninja/ccache, sanitizer execution,
+GDB debug-symbol reading, Autotools/Make and a Thrift C++ round trip. It also
+compiles and imports a Boost.Python extension with GCC 16 and runs the shared
+Python checks with Thrift 0.25. The Maven smoke test needs
+Maven Central or a configured corporate mirror on its first run. GDB symbol
+reading is tested without ptrace so the check can run under amd64 emulation;
+interactive debugging is a separate host capability.
+
 ## The base image (`base.dockerfile`)
 
 Everything every dev container shares:
@@ -88,7 +143,7 @@ From the repository root, on a connected machine with Docker Engine and buildx:
 ./build-corporate.sh
 ```
 
-The script builds the base and all five images for **`linux/amd64`**, with
+The script builds all seven images, including the base, for **`linux/amd64`**, with
 `--provenance=false --sbom=false`, then runs integration checks with the host's
 Docker socket mounted. `BUILD_JOBS=2` limits each CPython compilation's memory
 use. Local overrides do not need to appear in Git:

@@ -19,3 +19,4 @@ check_image dev-py3.14 smoke-python.sh 3.14.10 1
 check_image dev-py3.14-nogil smoke-python.sh 3.14.10 0
 check_image dev-py3.15 smoke-python.sh 3.15.2 1
 check_image dev-py3.15-nogil smoke-python.sh 3.15.2 0
+check_image dev-all smoke-all.sh

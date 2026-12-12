@@ -1,0 +1,6 @@
+# Overrides for dev-all only; the focused Python images retain their own pins.
+ruff==0.17.7
+ty==1.4.0
+thrift==0.25.0
+cmake==4.5.1
+ninja==1.13.2

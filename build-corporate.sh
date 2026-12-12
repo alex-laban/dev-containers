@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the five corporate images on an online machine, then transfer/push them.
+# Build the corporate images on an online machine, then transfer/push them.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -25,5 +25,8 @@ for variant in 3.14 3.14-nogil 3.15 3.15-nogil; do
         --build-arg "BASE_IMAGE=base-dev:${IMAGE_TAG}" \
         --build-arg "BUILD_JOBS=${BUILD_JOBS}"
 done
+build_image dev-all dev-all.df \
+    --build-arg "PYTHON_IMAGE=dev-py3.15:${IMAGE_TAG}" \
+    --build-arg "BUILD_JOBS=${BUILD_JOBS}"
 
 IMAGE_TAG="$IMAGE_TAG" ./check-corporate-images.sh

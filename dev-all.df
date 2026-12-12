@@ -1,0 +1,141 @@
+# syntax=docker/dockerfile:1
+# All work tools, linux/amd64. Stable versions checked on 2026-12-11.
+#   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+#       -f dev-all.df -t dev-all:2.1 .
+ARG PYTHON_IMAGE=dev-py3.15:2.1
+
+FROM ${PYTHON_IMAGE} AS build-tools
+ARG TARGETARCH
+ARG GCC_RPM_VERSION=16.2.1-1.1.el8_10
+ARG BUILD_JOBS=2
+USER root
+RUN test "${TARGETARCH}" = amd64 \
+    && dnf install -y --setopt=install_weak_deps=false \
+        "gcc-toolset-16-gcc-${GCC_RPM_VERSION}" \
+        "gcc-toolset-16-gcc-c++-${GCC_RPM_VERSION}" \
+        gcc-toolset-16-binutils gcc-toolset-16-gdb \
+        gcc-toolset-16-libstdc++-devel \
+        gcc-toolset-16-libasan-devel gcc-toolset-16-libubsan-devel \
+        make autoconf automake libtool pkgconf-pkg-config patch diffutils xz \
+        glibc-devel openssl-devel libevent-devel zlib-devel libzstd-devel \
+        https://vault.centos.org/8-stream/AppStream/x86_64/os/Packages/bison-3.0.4-10.el8.x86_64.rpm \
+        https://vault.centos.org/8-stream/AppStream/x86_64/os/Packages/flex-2.6.1-9.el8.x86_64.rpm \
+    && dnf clean all && rm -rf /var/cache/dnf
+
+# ENV applies to terminals, build tools and the sudo re-exec in the entrypoint.
+ENV PATH="/opt/rh/gcc-toolset-16/root/usr/bin:${PATH}" \
+    CC=gcc CXX=g++ \
+    BOOST_ROOT=/opt/boost/1.90.0 \
+    CMAKE_PREFIX_PATH=/opt/boost/1.90.0 \
+    CPATH=/opt/boost/1.90.0/include
+# Match the inherited Boost shared libraries when compiling native extensions.
+RUN dnf install -y --setopt=install_weak_deps=false bzip2 \
+    && dnf clean all && rm -rf /var/cache/dnf \
+    && curl -fsSL https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.bz2 \
+        -o /tmp/boost.tar.bz2 \
+    && echo '49551aff3b22cbc5c5a9ed3dbc92f0e23ea50a0f7325b0d198b705e8ee3fc305  /tmp/boost.tar.bz2' | sha256sum -c - \
+    && mkdir -p /opt/boost/1.90.0/include \
+    && tar -xjf /tmp/boost.tar.bz2 -C /opt/boost/1.90.0/include \
+        --strip-components=1 boost_1_90_0/boost \
+    && rm /tmp/boost.tar.bz2
+COPY python-all-tools.requirements.txt /opt/dev-tools/python-all-tools.requirements.txt
+RUN uv pip install --python "${UV_PYTHON}" --no-cache \
+        -r /opt/dev-tools/python-all-tools.requirements.txt \
+    && gcc --version && g++ --version && gdb --version \
+    && cmake --version && ninja --version
+
+# Thrift 0.25 uses Bison's --file-prefix-map, absent from the EL8 3.0 RPM.
+# Bootstrap this older GNU source release with the distribution's C compiler.
+RUN curl -fsSL https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz -o /tmp/bison.tar.xz \
+    && echo '9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2  /tmp/bison.tar.xz' | sha256sum -c - \
+    && tar -xJf /tmp/bison.tar.xz -C /tmp \
+    && cd /tmp/bison-3.8.2 \
+    && ./configure --prefix=/usr/local --disable-nls CC=/usr/bin/gcc \
+    && make -j"${BUILD_JOBS}" \
+    && make install \
+    && bison --version \
+    && rm -rf /tmp/bison-3.8.2 /tmp/bison.tar.xz
+
+FROM build-tools AS thrift-builder
+ARG BUILD_JOBS=2
+ARG THRIFT_VERSION=0.25.0
+ARG THRIFT_SHA256=66da4707214c54c94bac082103dc67adaf9e08925662700f269170a7b534b214
+RUN curl -fsSL "https://archive.apache.org/dist/thrift/${THRIFT_VERSION}/thrift-${THRIFT_VERSION}.tar.gz" \
+        -o /tmp/thrift.tar.gz \
+    && echo "${THRIFT_SHA256}  /tmp/thrift.tar.gz" | sha256sum -c - \
+    && mkdir /tmp/thrift-src \
+    && tar -xzf /tmp/thrift.tar.gz -C /tmp/thrift-src --strip-components=1 \
+    && cmake -S /tmp/thrift-src -B /tmp/thrift-build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/thrift \
+        -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON \
+        -DBUILD_COMPILER=ON -DWITH_CPP=ON -DWITH_C_GLIB=OFF \
+        -DWITH_JAVA=OFF -DWITH_PYTHON=OFF \
+        -DWITH_JAVASCRIPT=OFF -DWITH_NODEJS=OFF \
+        -DBUILD_TESTING=OFF -DBUILD_TUTORIALS=OFF \
+    && cmake --build /tmp/thrift-build --parallel "${BUILD_JOBS}" \
+    && cmake --install /tmp/thrift-build \
+    && strip /opt/thrift/bin/thrift \
+    && test "$(/opt/thrift/bin/thrift --version)" = "Thrift version ${THRIFT_VERSION}"
+
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
+
+FROM build-tools
+ARG USERNAME=dev
+ARG JDK_VERSION=25.0.5.1
+ARG JDK_BUILD=2
+ARG JDK_SHA256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
+ARG MAVEN_VERSION=3.10.3
+ARG MAVEN_SHA512=7d3df2acfb4fd2a6e0e2bd19509e336484cc7c205e6c26bdba4cf5656a6513ee64d97e8de0350eb484b8e905c9b4b0058b9a14086293fed788599b593a3c16ff
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG CCACHE_VERSION=4.14.4
+ARG CCACHE_SHA256=fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+USER root
+RUN mkdir -p /opt/java /usr/lib/jvm \
+    && curl -fsSL "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${JDK_VERSION}%2B${JDK_BUILD}/OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION}_${JDK_BUILD}.tar.gz" \
+        -o /tmp/jdk.tar.gz \
+    && echo "${JDK_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/jdk.tar.gz -C /opt/java \
+    && ln -sfn "/opt/java/jdk-${JDK_VERSION}+${JDK_BUILD}" /usr/lib/jvm/java-25 \
+    && curl -fsSL "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+        -o /tmp/maven.tar.gz \
+    && echo "${MAVEN_SHA512}  /tmp/maven.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/maven.tar.gz -C /opt \
+    && ln -sfn "/opt/apache-maven-${MAVEN_VERSION}" /opt/maven \
+    && curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tar.gz \
+    && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/go.tar.gz -C /opt \
+    && curl -fsSL "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static.tar.xz" \
+        -o /tmp/ccache.tar.xz \
+    && echo "${CCACHE_SHA256}  /tmp/ccache.tar.xz" | sha256sum -c - \
+    && mkdir /tmp/ccache \
+    && tar -xJf /tmp/ccache.tar.xz -C /tmp/ccache --strip-components=1 \
+    && install -m 0755 /tmp/ccache/ccache /usr/local/bin/ccache \
+    && rm -rf /tmp/jdk.tar.gz /tmp/maven.tar.gz /tmp/go.tar.gz /tmp/ccache /tmp/ccache.tar.xz
+
+COPY scripts/install-rust-toolchain.sh /opt/dev-tools/
+COPY rust-toolchain.sha256 /opt/dev-tools/
+RUN sh /opt/dev-tools/install-rust-toolchain.sh
+
+COPY --from=thrift-builder /opt/thrift /opt/thrift
+COPY --from=uv /uv /uvx /usr/local/bin/
+ENV JAVA_HOME=/usr/lib/jvm/java-25 \
+    MAVEN_HOME=/opt/maven M2_HOME=/opt/maven \
+    GOTOOLCHAIN=local GOPATH=/local/go CARGO_HOME=/local/.cargo \
+    PKG_CONFIG_PATH=/opt/thrift/lib/pkgconfig \
+    CMAKE_PREFIX_PATH=/opt/thrift:/opt/boost/1.90.0
+ENV PATH="/local/.cargo/bin:/local/go/bin:/opt/thrift/bin:/opt/maven/bin:/usr/lib/jvm/java-25/bin:/opt/go/bin:/opt/rust/bin:${PATH}"
+RUN echo /opt/thrift/lib > /etc/ld.so.conf.d/thrift.conf \
+    && ldconfig \
+    && ln -sfn /opt/thrift/bin/thrift /usr/local/bin/thrift \
+    && python3 -c 'import sys; assert sys._is_gil_enabled() is True' \
+    && java -version && mvn -version && go version \
+    && rustc --version && cargo --version && rustfmt --version && cargo clippy --version \
+    && thrift --version && uv --version && ruff --version && ty --version \
+    && ccache --version \
+    && chown -R "${USERNAME}:${USERNAME}" \
+        /opt/python/3.15/bin /opt/python/3.15/lib/python3.15/site-packages \
+    && rm -rf /local/.cache /local/.cargo /local/.m2 /local/go
+
+USER ${USERNAME}
+WORKDIR /work

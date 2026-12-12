@@ -2,6 +2,7 @@
 set -eu
 expected_version="$1"
 expected_gil="$2"
+expected_thrift="${3:-0.22.0}"
 test "$(id -u)" != 0
 test "$(uname -m)" = x86_64
 test -w "$UV_PROJECT_ENVIRONMENT/bin"
@@ -67,7 +68,7 @@ cat > schema.thrift <<'THRIFT'
 namespace py image_rpc
 struct Record { 1: required i32 value }
 THRIFT
-test "$(thrift --version)" = "Thrift version 0.22.0"
+test "$(thrift --version)" = "Thrift version $expected_thrift"
 thrift --gen py -out generated schema.thrift
 PYTHONPATH="$task_dir/generated" python3 - "$expected_gil" <<'PY'
 import sys
