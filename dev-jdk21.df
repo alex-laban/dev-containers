@@ -3,8 +3,8 @@
 # Thrift 0.22.0. linux/amd64, Docker Engine socket supplied by the WSL host.
 # Build from the repository root:
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-jdk21.df -t dev-jdk21:2.0 .
-ARG BASE_IMAGE=base-dev:2.0
+#       -f dev-jdk21.df -t dev-jdk21:2.1 .
+ARG BASE_IMAGE=base-dev:2.1
 
 # --- final -------------------------------------------------------------------
 FROM ${BASE_IMAGE}

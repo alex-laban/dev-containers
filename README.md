@@ -4,19 +4,19 @@ The current corporate release targets **Docker Engine inside WSL, `linux/amd64`*
 Build online, then transfer the images or push them to the internal registry.
 The dev container uses the WSL host's Engine through `/var/run/docker.sock`.
 
-## Corporate release 2.0
+## Corporate release 2.1
 
 | Image | Runtime | Recipe |
 |---|---|---|
-| `base-dev:2.0` | UBI 8.10, user `dev`, HOME `/local`, zsh, Docker CLI/Compose, tini, yq | `base.dockerfile` |
-| `dev-jdk21:2.0` | Temurin OpenJDK **21.0.13.1+2**, Maven 3.10.2, Kotlin 2.5.0, Thrift 0.22.0 | `dev-jdk21.df` |
-| `dev-py3.14:2.0` | Python **3.14.10**, GIL enabled | `dev-py3.14.df` |
-| `dev-py3.14-nogil:2.0` | Python **3.14.10**, free-threaded | `dev-py3.14-nogil.df` |
-| `dev-py3.15:2.0` | Python **3.15.2**, GIL enabled | `dev-py3.15.df` |
-| `dev-py3.15-nogil:2.0` | Python **3.15.2**, free-threaded | `dev-py3.15-nogil.df` |
+| `base-dev:2.1` | UBI 8.10, user `dev`, HOME `/local`, zsh, Docker CLI/Compose, tini, yq | `base.dockerfile` |
+| `dev-jdk21:2.1` | Temurin OpenJDK **21.0.13.1+2**, Maven 3.10.2, Kotlin 2.5.0, Thrift 0.22.0 | `dev-jdk21.df` |
+| `dev-py3.14:2.1` | Python **3.14.10**, GIL enabled | `dev-py3.14.df` |
+| `dev-py3.14-nogil:2.1` | Python **3.14.10**, free-threaded | `dev-py3.14-nogil.df` |
+| `dev-py3.15:2.1` | Python **3.15.2**, GIL enabled | `dev-py3.15.df` |
+| `dev-py3.15-nogil:2.1` | Python **3.15.2**, free-threaded | `dev-py3.15-nogil.df` |
 
 These are the stable Python patch releases checked on 2026-12-07. Versions and
-source checksums are pinned in the recipes; the `2.0` tags do not float to a new
+source checksums are pinned in the recipes; the `2.1` tags do not float to a new
 Python release during a later build.
 
 All four Python images contain the same WDW-based tools, pinned with their
@@ -32,6 +32,28 @@ The interpreters live under `/opt/python/3.14`, `/opt/python/3.14-nogil`,
 `pip3` on PATH select that image's interpreter. CPython build tools stay in the
 builder stage; the development images contain the installed interpreter and
 runtime libraries.
+
+Release 2.1 adds runtime dependencies for native C++ wheels:
+
+- CPython is built with `--enable-shared`; its matching `libpython3.14.so.1.0`,
+  `libpython3.15.so.1.0`, or free-threaded `libpython3.14t.so.1.0` /
+  `libpython3.15t.so.1.0` is registered with the dynamic linker.
+- Boost **1.90.0** is built from a checksum-verified upstream archive on UBI 8,
+  separately for each interpreter. Shared libraries include Python,
+  program_options, thread, regex (with ICU), graph, serialization, atomic,
+  chrono, date_time, and container. They live under `/opt/boost/1.90.0/lib`
+  and are registered with the dynamic linker.
+- The images install libstdc++, libgcc, libxml2, libgfortran, libquadmath and ICU
+  from UBI. BLAS and LAPACK **3.8.0-8.el8** come from fixed CentOS Stream 8
+  vault RPM URLs, because these packages are absent from the UBI repositories.
+  `ldd` and `readelf` are available for diagnosing wheel dependencies.
+
+Use a wheel built for the image's CPython version, ABI and `linux/amd64`.
+A normal CPython 3.14 wheel does not become compatible with Python 3.15 or a
+free-threaded interpreter by installing these libraries. Boost.Python 1.90
+does not declare free-threading support: importing an extension in a nogil
+image can enable the GIL. The build checks compile and import a small
+Boost.Python extension; the application's actual wheel must be checked too.
 
 Other `dev-jdk*.df` / `dev-py*.df` recipes remain available. The older offline
 JDK 8/11 images and their vendored RPMs are described in
@@ -72,20 +94,22 @@ Docker socket mounted. `BUILD_JOBS=2` limits each CPython compilation's memory
 use. Local overrides do not need to appear in Git:
 
 ```bash
-DEV_USER=dev DEV_UID=1000 DEV_GID=1000 IMAGE_TAG=2.0 ./build-corporate.sh
+DEV_USER=dev DEV_UID=1000 DEV_GID=1000 IMAGE_TAG=2.1 ./build-corporate.sh
 ```
 
 To build one image after the base exists:
 
 ```bash
 docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-    -f dev-py3.15-nogil.df -t dev-py3.15-nogil:2.0 .
+    -f dev-py3.15-nogil.df -t dev-py3.15-nogil:2.1 .
 ```
 
 `./check-corporate-images.sh` repeats the runtime checks without rebuilding.
 It checks the non-root user, Docker socket access after the GID fix, PATH after
 sudo re-exec, the Python version and actual GIL state, offline uv sync without a
 venv, Ruff/ty/pytest/coverage, wheel builds, and Thrift generation/serialization.
+The Python builds also import a compiled Boost.Python extension, and the
+runtime checks load shared Python, Boost, BLAS/LAPACK and their dependencies.
 The Java check compiles and runs Java and Kotlin programs.
 
 The Docker CLI currently resolves to **26.1.3** from the CentOS 8 Docker
@@ -101,7 +125,7 @@ Typical run (dev container):
 docker run -it \
     -v /path/on/host/home:/local \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    dev-jdk21:2.0
+    dev-jdk21:2.1
 ```
 
 ### Entrypoint chain (do not override)
@@ -163,6 +187,13 @@ into the project's `.devcontainer/`. Copy `.env.example` to `.env`, set
 home directory, for example `/home/your-user/dev_home/project`. Keep `.env` out
 of Git. The example mounts `/work`, persistent `/local`, and the WSL Engine
 socket, preserves the entrypoint and configures Pylance, Ruff and ty as in WDW.
+The example inherits the image's `USER`; it does not set `remoteUser`,
+`containerUser`, or Compose `user` separately. When migrating an existing
+project to the 2.x images, remove old username overrides from these settings
+(including values substituted from a local `.env`), then run **Dev Containers:
+Rebuild Container**. An override naming a user absent from the image causes
+`unable to find user ...: no matching entries in passwd file`. The host login
+and container login can differ; bind-mount permissions depend on numeric UID/GID.
 The image UID/GID stays fixed (1000 by default), preserving ownership of the
 writable interpreter. If the WSL workspace owner uses another UID/GID, build
 with matching `DEV_UID`/`DEV_GID` values.

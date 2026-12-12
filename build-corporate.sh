@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-IMAGE_TAG="${IMAGE_TAG:-2.0}"
+IMAGE_TAG="${IMAGE_TAG:-2.1}"
 DEV_USER="${DEV_USER:-dev}"
 BUILD_JOBS="${BUILD_JOBS:-2}"
 

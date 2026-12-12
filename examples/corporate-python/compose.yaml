@@ -1,6 +1,6 @@
 services:
   dev:
-    image: ${DEV_IMAGE:-dev-py3.15:2.0}
+    image: ${DEV_IMAGE:-dev-py3.15:2.1}
     platform: linux/amd64
     command: [sleep, infinity]
     volumes:

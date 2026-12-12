@@ -21,7 +21,7 @@
 # Build (from the repo root, so `COPY docker-entrypoint.sh` resolves):
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
 #       -f base.dockerfile \
-#       -t base-dev:2.0 .
+#       -t base-dev:2.1 .
 #
 # The architecture is set by --platform alone: it selects the base layers and
 # stamps the output index. The deployment target is linux/amd64, so ALWAYS pass
@@ -32,7 +32,7 @@
 # Native arm64 variant, for running on an Apple Silicon Mac without emulation
 # (use a separate tag so it does not replace the amd64 image):
 #   docker buildx build --load --platform linux/arm64 --provenance=false --sbom=false \
-#       -f base.dockerfile -t base-dev:2.0-arm64 .
+#       -f base.dockerfile -t base-dev:2.1-arm64 .
 ARG UBI_IMAGE=registry.access.redhat.com/ubi8/ubi:8.10
 FROM ${UBI_IMAGE}
 

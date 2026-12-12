@@ -3,8 +3,8 @@
 # WDW workflow: writable container interpreter, uv sync --inexact, no .venv.
 # Build from the repository root:
 #   docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
-#       -f dev-py3.15.df -t dev-py3.15:2.0 .
-ARG BASE_IMAGE=base-dev:2.0
+#       -f dev-py3.15.df -t dev-py3.15:2.1 .
+ARG BASE_IMAGE=base-dev:2.1
 
 # Compile on UBI 8 to retain the corporate glibc baseline. PGO stays off under
 # emulation. BUILD_JOBS limits memory when building several variants together.
@@ -16,7 +16,7 @@ ARG BUILD_JOBS=2
 USER root
 RUN test "${TARGETARCH}" = amd64 \
     && dnf install -y --setopt=install_weak_deps=false \
-        gcc gcc-c++ make \
+        gcc gcc-c++ make bzip2 libicu-devel \
         openssl-devel bzip2-devel libffi-devel zlib-devel xz-devel \
         sqlite-devel ncurses-devel gdbm-devel expat-devel libuuid-devel \
         https://vault.centos.org/8-stream/BaseOS/x86_64/os/Packages/readline-devel-7.0-10.el8.x86_64.rpm \
@@ -26,9 +26,15 @@ RUN curl -fsSL "https://www.python.org/ftp/python/${PY_VERSION}/Python-${PY_VERS
     && echo "${PY_SHA256}  /tmp/python.tgz" | sha256sum -c - \
     && tar -xzf /tmp/python.tgz -C /tmp \
     && cd "/tmp/Python-${PY_VERSION}" \
-    && ./configure --prefix=/opt/python/3.15 --with-ensurepip=install --without-system-libmpdec \
+    && ./configure --prefix=/opt/python/3.15 --with-ensurepip=install --enable-shared --without-system-libmpdec \
     && make -j"${BUILD_JOBS}" \
-    && make install
+    && make install \
+    && echo /opt/python/3.15/lib > /etc/ld.so.conf.d/python.conf \
+    && ldconfig \
+    && rm -rf "/tmp/Python-${PY_VERSION}" /tmp/python.tgz
+
+COPY scripts/build-python-boost.sh tests/boost-python.cpp /opt/build-boost/
+RUN sh /opt/build-boost/build-python-boost.sh /opt/python/3.15 "${BUILD_JOBS}"
 
 FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
@@ -41,10 +47,17 @@ USER root
 RUN dnf module enable -y "nodejs:${NODE_STREAM}" \
     && dnf install -y --setopt=install_weak_deps=false \
         sqlite-libs gdbm-libs libffi xz-libs bzip2-libs expat readline zlib libuuid \
+        libstdc++ libgcc libxml2 libgfortran libquadmath libicu binutils \
+        https://vault.centos.org/8-stream/AppStream/x86_64/os/Packages/blas-3.8.0-8.el8.x86_64.rpm \
+        https://vault.centos.org/8-stream/AppStream/x86_64/os/Packages/lapack-3.8.0-8.el8.x86_64.rpm \
         nodejs npm \
     && dnf clean all && rm -rf /var/cache/dnf
 
 COPY --from=builder /opt/python/3.15 /opt/python/3.15
+COPY --from=builder /opt/boost/1.90.0/lib /opt/boost/1.90.0/lib
+RUN printf '%s\n' /opt/python/3.15/lib /opt/boost/1.90.0/lib \
+        > /etc/ld.so.conf.d/python-native.conf \
+    && ldconfig
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --chmod=0755 airgap/bundle/thrift /usr/local/bin/thrift
 COPY python-tools.requirements.txt /opt/dev-tools/python-tools.requirements.txt
@@ -60,7 +73,9 @@ ENV PATH="/opt/python/3.15/bin:${PATH}" \
 
 # Keep dependencies and tools inside this interpreter, as in WDW. Inexact sync
 # preserves pip, Thrift and image tools absent from a project's own uv.lock.
-RUN ln -sfn python3.15 /opt/python/3.15/bin/python3 \
+RUN --mount=type=bind,from=builder,source=/opt/native-smoke,target=/tmp/native-smoke \
+    --mount=type=bind,source=tests/check-native-python.py,target=/tmp/check-native-python.py \
+    ln -sfn python3.15 /opt/python/3.15/bin/python3 \
     && ln -sfn python3 /opt/python/3.15/bin/python \
     && ln -sfn pip3 /opt/python/3.15/bin/pip \
     && uv pip install --python "${UV_PYTHON}" --no-cache \
@@ -68,6 +83,7 @@ RUN ln -sfn python3.15 /opt/python/3.15/bin/python3 \
     && npm install -g --cache /tmp/npm-cache "httpyac@${HTTPYAC_VERSION}" \
     && test "$(thrift --version)" = "Thrift version 0.22.0" \
     && python3 -c 'import ssl, ctypes, sqlite3, lzma, bz2, readline, _decimal, uuid; import coverage, grimp; import sys; assert sys._is_gil_enabled() is True; print(sys.version)' \
+    && python3 /tmp/check-native-python.py /tmp/native-smoke \
     && uv --version && ruff --version && ty --version \
     && just --version && prek --version && pytest --version \
     && node --version && npm --version && httpyac --version \

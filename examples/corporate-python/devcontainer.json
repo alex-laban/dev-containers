@@ -3,7 +3,6 @@
   "dockerComposeFile": "compose.yaml",
   "service": "dev",
   "workspaceFolder": "/work",
-  "remoteUser": "dev",
   "updateRemoteUserUID": false,
   "overrideCommand": false,
   "customizations": {

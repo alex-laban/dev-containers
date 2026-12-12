@@ -2,7 +2,7 @@
 # Integration checks run as the image's regular user, with the host Engine socket.
 set -euo pipefail
 cd "$(dirname "$0")"
-IMAGE_TAG="${IMAGE_TAG:-2.0}"
+IMAGE_TAG="${IMAGE_TAG:-2.1}"
 task_root="$(pwd)"
 
 check_image() {

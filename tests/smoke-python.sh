@@ -17,6 +17,7 @@ assert sys._is_gil_enabled() == bool(int(sys.argv[2])), sys.version
 assert sys.prefix == sys.base_prefix, (sys.prefix, sys.base_prefix)
 print(sys.version)
 PY
+python3 /checks/check-native-python.py
 
 task_dir="$(mktemp -d)"
 trap 'rm -rf "$task_dir"' EXIT
