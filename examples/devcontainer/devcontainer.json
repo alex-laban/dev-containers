@@ -1,0 +1,14 @@
+{
+  "name": "Development environment",
+  "image": "dev-base:0.1.0-dev",
+  "remoteUser": "dev",
+  "updateRemoteUserUID": true,
+  "overrideCommand": true,
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "zsh"
+      }
+    }
+  }
+}

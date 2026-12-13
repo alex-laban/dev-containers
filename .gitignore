@@ -1,1 +1,6 @@
-dev*.tar*
+/dist/
+*.tar
+*.tar.gz
+.env
+.venv/
+__pycache__/
