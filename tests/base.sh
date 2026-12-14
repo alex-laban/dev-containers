@@ -20,14 +20,41 @@ fi
 python3 - <<'PY'
 import json
 from pathlib import Path
+import re
 import shutil
+import subprocess
 root = Path('/etc/dev-environment')
+versions = json.loads((root / 'versions.json').read_text())
 for tool in json.loads((root / 'tools.json').read_text()):
     assert shutil.which(tool['command']) == tool['path'], tool
-versions = json.loads((root / 'versions.json').read_text())
+    assert re.fullmatch(r'[0-9][0-9A-Za-z.+:~_-]*', tool['version']), tool
+    if tool['command'] in versions['external_tools']:
+        assert tool['version'] == versions['external_tools'][tool['command']], tool
+        banner = subprocess.check_output([tool['path'], '--version'], text=True)
+        assert re.search(r'(?<![\d.])v?(\d+\.\d+\.\d+)(?![\d.])', banner).group(1) == tool['version'], tool
+    else:
+        actual = subprocess.check_output(['rpm', '-qf', '--qf', '%{NAME}\t%{VERSION}-%{RELEASE}', tool['path']], text=True)
+        assert actual == f"{tool['package']}\t{tool['version']}", tool
 assert versions['rpm_packages']
 assert len(versions['shell_revisions']) == 3
 assert (root / 'capabilities.md').stat().st_size > 0
+PY
+
+# A real TTY and no startup files are needed to trigger zsh's first-user wizard.
+python3 - <<'PY'
+import os
+import subprocess
+import tempfile
+with tempfile.TemporaryDirectory() as home:
+    result = subprocess.run(
+        ['script', '--quiet', '--return', '--echo=never', '--command',
+         'stty cols 120 rows 40; zsh -i', '/dev/null'],
+        input='[[ $ZSH_THEME == ys && -n $PROMPT && $+widgets[fzf-file-widget] == 1 && -z $(compaudit) ]] || exit 1\nprint -r -- tty-shell-$((6 * 7))\nexit\n',
+        env={**os.environ, 'HOME': home, 'TERM': 'xterm-256color'},
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15,
+    )
+    assert result.returncode == 0 and 'tty-shell-42' in result.stdout, result.stdout
+    assert 'zsh-newuser-install' not in result.stdout, result.stdout
 PY
 
 task_dir=$(mktemp -d)

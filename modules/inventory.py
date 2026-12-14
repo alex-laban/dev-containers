@@ -18,11 +18,8 @@ groups = {
     "Git and network": "git git-lfs ssh scp curl wget openssl ip ping dig nslookup host nc",
     "Process management": "tini",
 }
-external_versions = {
-    "eza": run("eza", "--version"),
-    "zoxide": run("zoxide", "--version"),
-    "tini": run("tini", "--version"),
-}
+installed = json.loads(Path('/etc/dev-environment/versions.json').read_text())
+external_versions = installed['external_tools']
 tools = []
 for group, commands in groups.items():
     for command in commands.split():
@@ -30,9 +27,11 @@ for group, commands in groups.items():
         if not path:
             raise SystemExit(f"Required command is missing: {command}")
         version = external_versions.get(command)
+        tool = {"name": command, "command": command, "path": path, "version": version, "group": group}
         if version is None:
-            version = run("rpm", "-qf", "--qf", "%{NAME} %{VERSION}-%{RELEASE}", path)
-        tools.append({"name": command, "command": command, "path": path, "version": version, "group": group})
+            package, version = run("rpm", "-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}", path).split("\t")
+            tool.update(package=package, version=version)
+        tools.append(tool)
 
 packages = sorted(run("rpm", "-qa", "--qf", "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n").splitlines())
 versions = {
@@ -40,7 +39,7 @@ versions = {
     "architecture": run("uname", "-m"),
     "rpm_packages": packages,
     "external_tools": external_versions,
-    "shell_revisions": json.loads(Path('/etc/dev-environment/versions.json').read_text())['shell_revisions'],
+    "shell_revisions": installed['shell_revisions'],
     "rpm_reproducibility": "Installed NEVRAs recorded; connected RPM repositories remain mutable until an archived package set is supplied.",
 }
 output = Path("/etc/dev-environment")

@@ -47,6 +47,9 @@ dnf "${dnf_options[@]}" -y install \
     git git-lfs openssh-clients curl-minimal wget openssl ca-certificates \
     iproute iputils bind-utils nmap-ncat python3
 
+# Global shell setup also covers a new, empty mounted home.
+echo 'zsh-newuser-install() { :; }' >> /etc/zshenv
+
 task_dir=$(mktemp -d)
 trap 'rm -rf "$task_dir"' EXIT
 
@@ -97,26 +100,29 @@ esac
 eza_version=0.23.5
 zoxide_version=0.11.0
 tini_version=0.19.0
-eza_archive="eza_${rust_arch}-unknown-linux-gnu.tar.gz"
+eza_archive="eza-${eza_version}-${rust_arch}-unknown-linux-gnu.tar.gz"
 zoxide_archive="zoxide-${zoxide_version}-${rust_arch}-unknown-linux-musl.tar.gz"
-fetch "$eza_archive" "https://github.com/eza-community/eza/releases/download/v${eza_version}/${eza_archive}" "$eza_sha"
+tini_binary="tini-${tini_version}-static-${TARGETARCH}"
+fetch "$eza_archive" "https://github.com/eza-community/eza/releases/download/v${eza_version}/eza_${rust_arch}-unknown-linux-gnu.tar.gz" "$eza_sha"
 fetch "$zoxide_archive" "https://github.com/ajeetdsouza/zoxide/releases/download/v${zoxide_version}/${zoxide_archive}" "$zoxide_sha"
-fetch "tini-static-${TARGETARCH}" "https://github.com/krallin/tini/releases/download/v${tini_version}/tini-static-${TARGETARCH}" "$tini_sha"
+fetch "$tini_binary" "https://github.com/krallin/tini/releases/download/v${tini_version}/tini-static-${TARGETARCH}" "$tini_sha"
 tar -xzf "${task_dir}/${eza_archive}" -C "$task_dir"
 tar -xzf "${task_dir}/${zoxide_archive}" -C "$task_dir"
 install -m 0755 "${task_dir}/eza" "${task_dir}/zoxide" /usr/local/bin/
-install -m 0755 "${task_dir}/tini-static-${TARGETARCH}" /usr/local/bin/tini
+install -m 0755 "${task_dir}/${tini_binary}" /usr/local/bin/tini
 eza --version
 zoxide --version
 tini --version
 
 install -d /opt/dev-environment /etc/dev-environment
-python3 - "$omz_revision" "$suggestions_revision" "$highlighting_revision" <<'PY'
+python3 - "$omz_revision" "$suggestions_revision" "$highlighting_revision" \
+    "$eza_version" "$zoxide_version" "$tini_version" <<'PY'
 import json
 from pathlib import Path
 import sys
-revisions = dict(zip(("oh-my-zsh", "zsh-autosuggestions", "zsh-syntax-highlighting"), sys.argv[1:], strict=True))
-Path('/etc/dev-environment/versions.json').write_text(json.dumps({'shell_revisions': revisions}) + '\n')
+revisions = dict(zip(("oh-my-zsh", "zsh-autosuggestions", "zsh-syntax-highlighting"), sys.argv[1:4], strict=True))
+external = dict(zip(("eza", "zoxide", "tini"), sys.argv[4:], strict=True))
+Path('/etc/dev-environment/versions.json').write_text(json.dumps({'shell_revisions': revisions, 'external_tools': external}) + '\n')
 PY
 
 # Reuse an existing group with the requested GID; never change a base system user.

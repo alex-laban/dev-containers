@@ -41,6 +41,17 @@ That build may use emulation. A successful emulated test does not establish
 compatibility with every amd64 CPU. The base image and Dockerfile frontend are
 pinned by digest; tool versions belong beside their installation code.
 
+Release metadata can be supplied without rerunning installation layers:
+
+```sh
+SOURCE_REVISION="$(git rev-parse HEAD)" docker buildx bake dev-base --load
+```
+
+With direct Buildx, pass `--build-arg SOURCE_REVISION="$(git rev-parse HEAD)"`
+and `--build-arg IMAGE_VERSION=0.1.0-dev`. The revision identifies the committed
+source; local uncommitted edits are not represented by that SHA. The default
+revision label is `uncommitted`.
+
 ## Understand and change the build
 
 1. `Dockerfile` shows the stages, their parents and the commands they run.
@@ -98,9 +109,12 @@ The container does not change ownership of host files at startup.
 
 Copy [the Dev Container example](examples/devcontainer/devcontainer.json) into
 your project's `.devcontainer/devcontainer.json`. Build/load the image first.
-The example uses the image's init and Zsh and asks Dev Containers to map the
-remote UID where supported. It mounts no additional host resources and installs
-no Features or extensions.
+The example requests Docker's init with `"init": true`, selects Zsh for terminals
+and asks Dev Containers to map the remote UID where supported. Dev Containers
+overrides the image command/entrypoint to keep the container running; its default
+workspace mount is `/workspaces/<project-name>`. Direct `docker run` uses the
+image's tini and `/work`. The example mounts no additional host resources and
+installs no Features or extensions.
 
 VS Code Server and optional VSIX files need separate provisioning in restricted
 environments; baking image tools does not supply them. The

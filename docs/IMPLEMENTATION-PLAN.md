@@ -101,4 +101,33 @@ TTY guard were corrected, then both architectures passed the final tests.
 Remaining validation boundaries: actual VS Code attach/UID remapping, approved
 internal mirrors/CA/proxy and a fully prepositioned air-gapped build are untested.
 Release SBOM/scanning and multi-platform publishing belong to milestone 5; no
-release, publish, push or commit has been performed.
+image release or publishing has been performed. The original implementation is
+committed as `4e37f86`, contained in the local `origin/main` tracking ref.
+
+### Review corrections, 2026-12-13
+
+Fixed the five reviewed defects: suppressed the first-user Zsh wizard globally,
+requested Docker init explicitly in the Dev Container example, moved metadata
+arguments after installation, separated tool versions from banners/RPM names,
+and included versions in eza/tini mirror filenames. Upstream URLs and checksums
+are unchanged. README now explains Dev Container workspace/init behavior and
+source-revision arguments.
+
+`tests/base.sh` now compares inventory versions with installed RPMs/binaries and
+starts a real `zsh -i` in a 120x40 pseudo-terminal with an empty temporary home.
+The earlier empty-home test had no TTY; the earlier TTY test used the image home.
+Neither checked the first-user wizard case.
+
+| Executed command or check | Result |
+|---|---|
+| `docker buildx bake dev-base --load --progress plain` | Passed; rebuilt native arm64 installation and loaded `dev-base:0.1.0-dev` |
+| `docker buildx build --target dev-base --platform linux/amd64 --tag dev-base:0.1.0-dev-amd64 --load --progress plain .` | Passed under emulation |
+| README offline smoke command with expanded `tests/base.sh`; `--platform linux/amd64` and amd64 tag for the emulated run | Passed on arm64 and emulated amd64, including TTY startup, `ys`, fzf widget, `compaudit` and inventory version checks |
+| Same test with empty `/local`, `--cap-drop ALL` and `--security-opt no-new-privileges`; `/proc/1/comm` assertion | Passed on arm64; PID 1 is image tini |
+| `docker buildx bake dev-base --load --set dev-base.args.IMAGE_VERSION=0.1.0-cache-check --set dev-base.args.SOURCE_REVISION=cache-check --set dev-base.tags=dev-base:cache-check --progress plain` | Passed; all installation layers cached; image inspection confirmed changed labels and identical filesystem layers |
+| Installed Dev Containers CLI `up` against a temporary copy of the example, adding only `--rm` and `--network=none` run arguments | Passed with CLI 0.92.0 / Node 24.22.3 from VS Code; `Init=true`, PID 1 `docker-init`, user `dev`, workspace `/workspaces/workspace`, `ys` loaded. Test container stopped and automatically removed |
+| `bash -n modules/base.sh tests/base.sh`, Python syntax/Dev Container JSON parsing, local Markdown link checks and `git diff --check` | Passed |
+
+The CLI test does not establish a VS Code GUI attach or Linux UID remapping.
+Actual restricted mirrors/CA/proxy and a prepositioned air-gapped build remain
+unverified. Review corrections are uncommitted; no push or publishing was run.

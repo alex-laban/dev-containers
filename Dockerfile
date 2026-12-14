@@ -10,8 +10,6 @@ ARG USER_UID=1000
 ARG USER_GID=1000
 ARG SOURCE_MODE=connected
 ARG ARTIFACT_MIRROR
-ARG IMAGE_VERSION=0.1.0-dev
-ARG SOURCE_REVISION=uncommitted
 
 RUN --mount=type=bind,source=modules/base.sh,target=/tmp/base.sh,ro \
     --mount=type=secret,id=repositories.repo \
@@ -31,6 +29,9 @@ ENV HOME=/local \
     EDITOR=vim
 ENV PATH="/local/.local/bin:${PATH}"
 
+# Release metadata must not invalidate installation layers.
+ARG IMAGE_VERSION=0.1.0-dev
+ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.title="dev-base" \
       org.opencontainers.image.description="Non-root AlmaLinux development environment" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
