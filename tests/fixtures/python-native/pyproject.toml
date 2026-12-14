@@ -5,3 +5,6 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "native-fixture"
 version = "1.0.0"
+
+[dependency-groups]
+test = ["pytest"]

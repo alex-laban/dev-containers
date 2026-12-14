@@ -1,6 +1,5 @@
 # CLI tools and native wheel backends; isolated from project interpreters.
 pip
-uv==0.13.15
 ruff
 ty
 mypy

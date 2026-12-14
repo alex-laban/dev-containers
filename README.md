@@ -39,7 +39,7 @@ docker buildx build --target dev-base --platform linux/amd64 \
 
 That build may use emulation. A successful emulated test does not establish
 compatibility with every amd64 CPU. The base image and Dockerfile frontend are
-pinned by digest; tool versions belong beside their installation code.
+pinned by digest; external component versions/checksums live in `modules/versions/`.
 
 Release metadata can be supplied without rerunning installation layers:
 
@@ -79,7 +79,7 @@ The direct build for the last variant is:
 
 ```sh
 docker buildx build --target dev-python \
-  --build-arg PYTHON_VERSION=3.15.3 --build-arg PYTHON_VARIANT=nogil \
+  --build-arg PYTHON_VERSION=3.15 --build-arg PYTHON_VARIANT=nogil \
   --tag dev-python:3.15-nogil-0.1.0 --load .
 ```
 
@@ -98,11 +98,13 @@ rebuilding from source against this image's Boost and Python ABI.
 
 `python`, `python3` and `pip` use the selected CPython. Supplied Python development
 tools live in `/opt/python-tools`, a separate venv using that same interpreter.
-Its CLIs are on PATH: uv/uvx, Ruff, ty, mypy, pytest with coverage/xdist,
-Hypothesis, IPython, build, Twine, pre-commit, tox/nox, pip-audit, auditwheel and
-Cython. Native backends include setuptools/wheel, meson-python, scikit-build-core
-and pybind11. The complete direct/transitive set and hashes are in
-`modules/python-tools.lock`; `python-tools` invokes its interpreter explicitly.
+Its bin directory is excluded from PATH. uv/uvx, Ruff, ty, pre-commit, tox, nox
+and Twine are exposed globally. pytest, mypy, IPython, coverage, Cython, build,
+pip-audit and auditwheel require an explicit invocation such as
+`python-tools -m auditwheel show dist/*.whl` for an ad hoc task.
+Native backends include setuptools/wheel, meson-python, scikit-build-core and
+pybind11. The complete direct/transitive package set and hashes are in
+`modules/python-tools.lock`; `python-tools` invokes that environment explicitly.
 No Git hook is activated automatically.
 The matching Thrift Python runtime is available through `python-tools`; projects
 declare their own `thrift` dependency.
@@ -115,12 +117,16 @@ uv pip compile modules/python-tools.in --upgrade --universal --python-version 3.
   --generate-hashes --no-header --no-annotate -o modules/python-tools.lock
 ```
 
-Then rebuild and test all four variants. Updating uv also requires its version
-and both architecture checksums in `modules/python-tools.sh` to match.
+Then rebuild and test all four variants. uv is installed as a standalone binary;
+its version and architecture checksums are in `modules/versions/python-tools.env`.
 
 Create a project environment with `uv venv --python /opt/python/bin/python3 .venv`
-and declare project and build dependencies in its manifests. Supplied libraries
-are not inherited by a fresh venv. For an ad hoc build using the supplied
+and declare project, test and build dependencies in its manifests. A project
+installs its own pytest/mypy/IPython and runs them with its own interpreter;
+without that declaration/install, those commands do not fall back to the image.
+Generic `pip`/`pip3` use the current `python`; an unseeded project venv reports
+its missing pip instead of installing into the image interpreter.
+Supplied libraries are not inherited by a fresh venv. For an ad hoc build using the supplied
 backends, use `python-tools -m build --no-isolation`. Data/scientific Python
 libraries belong to the later `dev-data` milestone.
 
@@ -134,7 +140,9 @@ docker run --rm --network none \
 
 The test builds a Boost.Python wheel, installs it into a clean venv and calls its
 C++ function, checks shared-library resolution and GIL state after import, then
-generates/round-trips Thrift data in C++ and Python. Free-threaded extensions need
+generates/round-trips Thrift data in C++ and Python. It first rejects an undeclared
+project pytest, then resolves the fixture's declared test group using only
+prepositioned wheels and runs pytest in that project venv. Free-threaded extensions need
 the correct ABI and an explicit no-GIL declaration; a GIL wheel cannot be reused
 unchanged. The image does not force `PYTHON_GIL=0` to hide an incompatible module.
 The Boost 1.93 fixture enables its variadic module API with `HAS_CXX11` and uses
@@ -152,8 +160,21 @@ glibc runtimes; inspect and test wheels for their intended deployment platform.
    and versions in `/etc/dev-environment/`.
 5. `docker-bake.hcl` supplies convenient target names and local image tags.
 
-To change a tool, edit the installation that owns it, update its verified source
-and checksum when applicable, rebuild, then run its smoke test. To add an image,
+External versions/revisions and SHA256 pins are grouped in `modules/versions/`:
+`base.env`, `cpp.env`, `python.env`, `python-tools.env`. View the releases with:
+
+```sh
+rg '_(VERSION|REVISION)=' modules/versions
+```
+
+Each build step mounts only its module's pin file. Updating uv leaves the
+expensive C++/CPython layers cached. Bake uses Python series selectors, so patch
+versions are not duplicated in Bake or installation scripts. Exact pinned patch
+versions remain accepted by direct Buildx builds. Base/frontend digests stay in
+the Dockerfile; Python packages keep their standard `.in`/`.lock` files.
+
+To change a tool, update its pin/checksum file and installation logic if needed,
+rebuild, then run the matrix. To add an image,
 add a named Dockerfile stage and a Bake target. Reuse a capability's script
 instead of copying its installation commands.
 
@@ -165,6 +186,32 @@ The [technical specification](docs/TECHNICAL-SPEC.md) explains the image graph,
 toolbox isolation and compatibility decisions.
 
 ## Run and test
+
+Build the five targets for the native platform, then (on an arm64 host) amd64:
+
+```sh
+docker buildx bake dev-base python --load
+TAG_SUFFIX=-amd64 docker buildx bake dev-base python --load --set '*.platform=linux/amd64'
+```
+
+Run the full ten-image matrix with one command:
+
+```sh
+bash tests/run.sh 0.1.0
+```
+
+Use `bash tests/run.sh 0.1.0 arm64` or `amd64` for one architecture. Native tags
+have no architecture suffix; other-platform tags append `-<architecture>`.
+The runner checks local image architecture, never pulls images, reports each
+case and exits nonzero if any test fails. Logs go to `dist/test-results/`, or
+`TEST_LOG_DIR`. Native and emulated runs are labelled separately.
+
+Python cases include a loopback-only HTTPS index with a generated test CA.
+Untrusted certificates must fail first; after the CA is imported into that
+disposable container's system store, curl, CPython ssl, pip, uv and Requests must
+succeed, while a hostname mismatch must still fail. Test clients run as the image
+user. This checks CA integration; actual corporate repository/index contents
+still require validation against supplied approved mirrors.
 
 ```sh
 docker run --rm -it \

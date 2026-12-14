@@ -13,6 +13,7 @@ ARG ARTIFACT_MIRROR
 
 RUN --mount=type=bind,source=modules/base.sh,target=/tmp/modules/base.sh,ro \
     --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/versions/base.env,target=/tmp/modules/versions/base.env,ro \
     --mount=type=secret,id=repositories.repo \
     --mount=type=secret,id=corporate-ca \
     bash /tmp/modules/base.sh
@@ -25,7 +26,9 @@ ENV HOME=/local \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
     ZSH=/opt/oh-my-zsh \
-    EDITOR=vim
+    EDITOR=vim \
+    UV_SYSTEM_CERTS=1 \
+    REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
 ENV PATH="/local/.local/bin:${PATH}"
 
 USER ${USERNAME}
@@ -51,6 +54,7 @@ USER root
 ARG BUILD_JOBS=4
 RUN --mount=type=bind,source=modules/cpp.sh,target=/tmp/modules/cpp.sh,ro \
     --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/versions/cpp.env,target=/tmp/modules/versions/cpp.env,ro \
     --mount=type=secret,id=repositories.repo \
     bash /tmp/modules/cpp.sh
 ENV CMAKE_PREFIX_PATH=/opt/boost \
@@ -60,17 +64,19 @@ ENV CMAKE_PREFIX_PATH=/opt/boost \
     LIBRARY_PATH=/opt/boost/lib
 
 FROM python-native AS python-runtime
-ARG PYTHON_VERSION=3.14.11
+ARG PYTHON_VERSION=3.14
 ARG PYTHON_VARIANT=gil
 RUN --mount=type=bind,source=modules/python.sh,target=/tmp/modules/python.sh,ro \
     --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/versions/python.env,target=/tmp/modules/versions/python.env,ro \
     --mount=type=secret,id=repositories.repo \
     bash /tmp/modules/python.sh
-ENV PATH="/opt/python/bin:/opt/python-tools/bin:${PATH}"
+ENV PATH="/opt/python/bin:${PATH}"
 
 # Tool dependency changes do not rebuild CPython or Boost.Python.
 RUN --mount=type=bind,source=modules/python-tools.sh,target=/tmp/modules/python-tools.sh,ro \
     --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/versions/python-tools.env,target=/tmp/modules/versions/python-tools.env,ro \
     --mount=type=bind,source=modules/python-tools.lock,target=/tmp/modules/python-tools.lock,ro \
     --mount=type=secret,id=repositories.repo \
     --mount=type=secret,id=python-index \

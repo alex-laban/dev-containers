@@ -34,7 +34,6 @@ if 'python' in installed:
         'coverage': 'coverage', 'ipython': 'ipython', 'pyproject-build': 'build',
         'twine': 'twine', 'pre-commit': 'pre-commit', 'tox': 'tox', 'nox': 'nox',
         'pip-audit': 'pip-audit', 'auditwheel': 'auditwheel', 'cython': 'cython',
-        'meson': 'meson',
     }
     for command, package in python_commands.items():
         external_versions[command] = installed['python_packages'][package]
@@ -43,10 +42,16 @@ tools = []
 for group, commands in groups.items():
     for command in commands.split():
         path = shutil.which(command)
+        on_path = path is not None
+        if path is None and 'python' in installed and command in python_commands:
+            path = f'/opt/python-tools/bin/{command}'
         if not path:
             raise SystemExit(f"Required command is missing: {command}")
+        if not Path(path).is_file():
+            raise SystemExit(f"Required command is missing: {path}")
         version = external_versions.get(command)
-        tool = {"name": command, "command": command, "path": path, "version": version, "group": group}
+        tool = {"name": command, "command": command if on_path else path, "path": path,
+                "version": version, "group": group, "on_path": on_path}
         if version is None:
             package, version = run("rpm", "-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}", path).split("\t")
             tool.update(package=package, version=version)
@@ -78,7 +83,7 @@ examples = {
     "Process management": "`ps -ef`; `tini -- command`",
     "C++ build and debug": "`cmake -S . -B build -G Ninja`; `cmake --build build`; `gdb ./build/program`",
     "Thrift": "`thrift --gen py schema.thrift`; `thrift --gen cpp schema.thrift`",
-    "Python development": "`uv venv --python /opt/python/bin/python3 .venv`; `ruff check .`; `python-tools -m build --no-isolation`; `pytest`; `auditwheel show dist/*.whl`",
+    "Python development": "`uv venv --python /opt/python/bin/python3 .venv`; `ruff check .`; `python-tools -m build --no-isolation`; `python-tools -m auditwheel show dist/*.whl`. Projects install their declared test tools, then use `.venv/bin/python -m pytest`.",
 }
 lines = ["# Development environment capabilities", "", "Installed tools work independently of project dependencies.", ""]
 for group, commands in groups.items():
@@ -86,6 +91,7 @@ for group, commands in groups.items():
 lines.extend(("See `tools.json` for executable paths and `versions.json` for installed component versions.", ""))
 if 'python' in installed:
     lines.extend(("Python: `/opt/python/bin/python3`. Supplied dev tools: `python-tools` (`/opt/python-tools`).",
+                  "Only uv/uvx, Ruff, ty, pre-commit, tox, nox and Twine are exposed globally. Other supplied Python CLIs have explicit paths in `tools.json`.",
                   "Use a project venv with declared dependencies; the supplied tools are not its dependency contract.",
                   "Boost headers/libraries: `/opt/boost`; shared-library paths are listed in `versions.json`.", ""))
 (output / "capabilities.md").write_text("\n".join(lines))

@@ -16,16 +16,20 @@ system, generic installer framework, Dockerfile generator or duplicate build pat
 |---|---|
 | `Dockerfile` | Named image stages and their installation order |
 | `docker-bake.hcl` | Image names, tags, platform selection and build groups |
-| `modules/` | Plain installation scripts, adjacent dependency locks and runtime configuration |
+| `modules/` | Plain installation scripts, dependency locks and runtime configuration |
+| `modules/versions/` | External component release/revision and SHA256 pins, grouped by installer |
 | `tests/` | Offline smoke tests and small deterministic fixtures |
 | `examples/` | Minimal Dev Container configuration and downstream agent guidance |
 | `docs/` | Requirements, this design, implementation status and usage details |
 | `dist/` | Generated image archives, inventories, SBOMs and prepared dependency sets; ignored by Git |
 
-Create files and directories when their implementation needs them. Versions and
-checksums belong beside the installation that consumes them; avoid an additional
-configuration layer. Release reports are generated artifacts, not another manually
-maintained tool list.
+Create files and directories when their implementation needs them. External
+component pins live in plain sourced `.env` files under `modules/versions/`.
+Each installation step mounts only its own pin file: an uv update must not
+invalidate the Boost/CPython build cache. Base/frontend digests stay visible in
+the Dockerfile; Python package versions/hashes use the standard requirements lock.
+There is no pin-file parser or generated Dockerfile. Release reports are generated
+artifacts, not another manually maintained tool list.
 
 ## Build flow
 
@@ -115,19 +119,35 @@ no runtime tool registry or agent dependency.
 ## Dependency sources and releases
 
 The Python milestone uses a shared native installation stage (`modules/cpp.sh`)
-and one CPython/Boost.Python script (`modules/python.sh`) parameterized by exact
-`PYTHON_VERSION` and `PYTHON_VARIANT=gil|nogil`. `modules/sources.sh` centralizes
+and one CPython/Boost.Python script (`modules/python.sh`) parameterized by
+`PYTHON_VERSION` (series or the exact pinned release) and `PYTHON_VARIANT=gil|nogil`.
+Bake selects the series; `modules/versions/python.env` selects the patch release.
+`modules/sources.sh` centralizes
 the source/mirror/checksum mechanism used by all three installers. The four Bake
 targets share native build results without requiring a separately loaded image.
 Installed Python dev tools use the selected interpreter in `/opt/python-tools`,
-with a hash-locked dependency set. They do not populate the project interpreter's
-site-packages. A clean-venv native wheel fixture verifies that distinction and
-checks actual GIL state after importing an explicitly no-GIL-capable extension.
+with a hash-locked dependency set. Its bin directory is excluded from PATH.
+Only uv/uvx, Ruff, ty, pre-commit, tox, nox and Twine are exposed globally;
+interpreter-bound tools require an explicit invocation through `python-tools`
+or installation in a project's own environment. Inventory records explicit paths
+for tools outside PATH. The project fixture declares a test dependency group,
+resolves it from a prepositioned hash-checked wheel set and executes its own
+pytest without PYTHONPATH overrides. An undeclared pytest must fail first.
+
+`tests/run.sh` runs five image/script pairs on both supported architectures,
+checks local image architecture, disables runtime network/pulls and returns
+failure if any case fails. Its summary distinguishes native and emulated runs.
+Python cases also run a separate loopback HTTPS fixture with a generated CA;
+only that disposable container's trust store is modified, while clients run as
+the image's normal user. This does not establish corporate mirror availability.
 
 Connected and restricted builds use the same installation logic with explicit
 source inputs. Restricted configuration must disable public repositories and
 fallbacks. Use BuildKit secrets for credentials, optional CA inputs and verified
 TLS; never bake proxy credentials or tokens into arguments, layers or logs.
+uv uses the system trust store (`UV_SYSTEM_CERTS=1`); Requests-based clients use
+the system CA bundle (`REQUESTS_CA_BUNDLE`). Apache Thrift source URLs use the
+permanent Apache archive rather than the current-release download directory.
 
 Offline runtime and offline image builds are different checks. An offline build
 requires the base, build frontend, RPMs, language dependencies and external

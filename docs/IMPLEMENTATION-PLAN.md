@@ -1,8 +1,8 @@
 # Implementation plan
 
-Status: authorized on 2026-12-13; the connected base and Python/native-wheel
-milestones are complete on native arm64 and emulated amd64. The full family is
-incomplete.
+Status: connected base and Python images were rebuilt and tested on native arm64
+and emulated amd64. Review corrections for project isolation, CA handling, matrix
+validation and version-pin readability are implemented. The full family is incomplete.
 Keep each milestone small enough to explain, build and validate.
 [Requirements](REQUIREMENTS.md) remain the acceptance contract;
 the [technical specification](TECHNICAL-SPEC.md) describes the chosen mechanism.
@@ -177,4 +177,60 @@ The fixture wheels require the image's Python/Boost libraries; auditwheel report
 `manylinux_2_39` compatibility floors for both architectures. This is not
 validation of an arbitrary downstream wheel or of an older glibc deployment.
 Actual restricted indexes/mirrors, offline image builds and Python-image VS Code
-GUI integration remain unverified. No commit, push or image publishing was run.
+GUI integration remain unverified. The implementation was subsequently recorded
+in commit `520a063`.
+
+### Python review follow-up, 2026-12-13
+
+The previous smoke checked explicit venv imports but missed PATH fallback into
+the image's Python-tools interpreter. It also did not exercise custom-CA trust
+with uv/Requests. Those earlier results do not establish project-runner isolation
+or an end-to-end corporate build.
+
+Changes: remove the tools venv from PATH, retain only environment-independent
+CLI links, and record explicit paths for other supplied tools. The project
+fixture declares a pytest test group, resolves it from hash-checked local wheels
+and runs it in its own venv without PYTHONPATH. Missing `ldd` dependencies now
+cause an explicit failure. `tests/run.sh` owns the five-pair/two-platform matrix
+and its exit status; per-image logs are generated under `dist/test-results/`.
+
+uv and Requests use system CA trust. A loopback HTTPS fixture checks untrusted
+CA rejection, trusted CA acceptance for curl/CPython ssl/pip/uv/Requests, and
+hostname rejection, with clients running as the normal image user. This changes
+only a disposable test container's trust store. Thrift uses the Apache archive.
+
+External release/revision/SHA256 inputs moved unchanged into four plain data
+files in `modules/versions/`, one per installer/cache boundary. Bake chooses a
+Python series; its exact patch version is declared only in `python.env`. Cached
+Boost/Thrift source archives have stable internal names, removing repeated
+version strings from downstream scripts. uv has one standalone pin, rather than
+a second copy in the Python package environment. Base/frontend digests remain
+in the Dockerfile; the generated Python package lock remains the package source
+of truth. No configuration parser or alternate build system was added.
+
+Generic pip/pip3 also dispatch through the current Python: an unseeded project
+venv fails explicitly rather than invoking the image's pip. `TAG_SUFFIX` gives
+the five non-native validation builds separate local tags with one Bake command.
+
+| Executed check | Result |
+|---|---|
+| Pin migration compared with the old installer values | All release/revision/SHA256 values unchanged; uv removed only from the duplicate Python package installation |
+| New project PATH regression on the previous Python 3.15 no-GIL image | Failed at the expected image pytest fallback |
+| `docker buildx bake dev-base python --load --progress plain` | Passed; all five native arm64 targets rebuilt, then the final tools-only correction reused the C++/CPython cache |
+| `TAG_SUFFIX=-amd64 docker buildx bake dev-base python --load --set '*.platform=linux/amd64' --progress plain` | Passed; all five amd64 targets rebuilt under emulation |
+| `bash tests/run.sh 0.1.0 arm64` | 5 passed, 0 failed, including project pytest installation/execution, pip dispatch and four loopback CA checks |
+| `bash tests/run.sh 0.1.0` | 10 passed, 0 failed, exit 0: five native arm64 and five emulated amd64 images; all eight Python cases passed the project, native-wheel, Thrift and loopback CA checks |
+| Injected `ldd` output containing valid Python/Boost entries and an additional missing library | Python smoke exited 1 at the missing-library guard |
+| `bash tests/run.sh missing-review-image arm64` | 0 passed, 5 failed, exit 1; no image pulls |
+| Source syntax, JSON, local Markdown links and diff whitespace | Passed |
+
+Build, matrix and negative-control logs were saved locally under
+`dist/test-results/2026-12-13-python-review/` (ignored by Git).
+
+There is no native amd64 builder in the current Docker setup; its results are
+emulated. Availability of AlmaLinux 10/CRB/EPEL, external artifacts and Python
+packages for all ABI/architecture combinations on approved Artifactory mirrors
+remains unverified. No corporate system was accessed or fully restricted build
+run. The local CA fixture
+establishes client trust behavior, not corporate mirror completeness. No commit,
+push or image publishing was run for this follow-up.

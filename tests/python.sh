@@ -29,7 +29,7 @@ PY
 # The installed build tools have the selected Python ABI, but are isolated.
 python-tools -c 'import sys; assert sys.prefix == "/opt/python-tools", sys.prefix'
 python-tools -m build --wheel --no-isolation
-auditwheel show dist/*.whl
+python-tools -m auditwheel show dist/*.whl
 uv venv --offline --python /opt/python/bin/python3 .venv
 uv pip install --offline --python .venv/bin/python --no-deps dist/*.whl
 .venv/bin/python - <<'PY'
@@ -42,25 +42,56 @@ assert sys._is_gil_enabled() != bool(sysconfig.get_config_var('Py_GIL_DISABLED')
 for package in ('pytest', 'IPython', 'thrift'):
     assert importlib.util.find_spec(package) is None, package
 PY
+# Activation must not find interpreter-bound fallbacks from the image.
+source .venv/bin/activate
+for command in pytest mypy ipython coverage cython pip-audit pyproject-build auditwheel; do
+    if command -v "$command" >/dev/null; then
+        printf 'Unexpected image fallback in project PATH: %s\n' "$command" >&2
+        exit 1
+    fi
+done
+if python -m pytest --version >/dev/null 2>&1; then
+    echo 'Undeclared project pytest unexpectedly imported.' >&2
+    exit 1
+fi
+if pip --version >/dev/null 2>&1 || pip3 --version >/dev/null 2>&1; then
+    echo 'Unseeded project venv unexpectedly fell back to image pip.' >&2
+    exit 1
+fi
+
 ldd .venv/lib/python*/site-packages/native_fixture*.so > native-libraries.txt
-! rg 'not found' native-libraries.txt
+if rg -q 'not found' native-libraries.txt; then
+    cat native-libraries.txt >&2
+    exit 1
+fi
 rg 'libboost_python' native-libraries.txt
 rg 'libpython3' native-libraries.txt
 
 printf 'from native_fixture import add\ndef test_add():\n    assert add(20, 22) == 42\n' > test_native.py
-PYTHONPATH="$task_dir/.venv/lib/$(python -c 'import sys; print(f"python{sys.version_info.major}.{sys.version_info.minor}{sys.abiflags}")')/site-packages" pytest -q test_native.py
+# Install the fixture's declared test group into the project venv, using the
+# hash-locked wheel set prepared at image build time. No PYTHONPATH overrides.
+uv pip compile --group test --offline --no-index --generate-hashes \
+    --find-links /opt/dev-environment/wheels/project-tests -o requirements-test.lock
+uv pip install --offline --python .venv/bin/python --no-index --require-hashes \
+    --find-links /opt/dev-environment/wheels/project-tests \
+    -r requirements-test.lock
+test "$(command -v pytest)" = "$task_dir/.venv/bin/pytest"
+python -m pytest -q test_native.py
+deactivate
 printf 'value: int = 42\n' > typed.py
 ruff check typed.py
 ruff format --check typed.py
-mypy typed.py
+python-tools -m mypy typed.py
 ty check typed.py
-ipython --quick -c 'assert 20 + 22 == 42'
+python-tools -m IPython --quick -c 'assert 20 + 22 == 42'
 
 thrift --gen cpp message.thrift
 g++ -std=c++17 -Igen-cpp gen-cpp/message_types.cpp thrift.cpp $(pkg-config --cflags --libs thrift) -o thrift-fixture
 ./thrift-fixture
 thrift --gen py message.thrift
-PYTHONPATH="$task_dir/gen-py" python-tools - <<'PY'
+(
+cd gen-py
+python-tools - <<'PY'
 from fixture.ttypes import Message
 from thrift.protocol import TCompactProtocol
 from thrift.transport import TTransport
@@ -72,4 +103,5 @@ result.read(TCompactProtocol.TCompactProtocol(TTransport.TMemoryBuffer(buffer.ge
 assert result.number == 42 and result.text == 'offline'
 assert sys._is_gil_enabled() != bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
 PY
+)
 printf 'Python native wheel, isolation, GIL and Thrift checks passed (%s).\n' "$(python -VV)"

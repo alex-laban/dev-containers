@@ -28,8 +28,8 @@ versions = json.loads((root / 'versions.json').read_text())
 for tool in json.loads((root / 'tools.json').read_text()):
     assert shutil.which(tool['command']) == tool['path'], tool
     assert re.fullmatch(r'[0-9][0-9A-Za-z.+:~_-]*', tool['version']), tool
-    if tool['command'] in versions['external_tools']:
-        assert tool['version'] == versions['external_tools'][tool['command']], tool
+    if tool['name'] in versions['external_tools']:
+        assert tool['version'] == versions['external_tools'][tool['name']], tool
         banner = subprocess.check_output([tool['path'], '--version'], text=True, stderr=subprocess.STDOUT)
         assert re.search(rf'(?<![\w.])v?{re.escape(tool["version"])}(?![\w.])', banner), tool
     else:

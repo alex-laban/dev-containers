@@ -3,6 +3,7 @@
 set -euo pipefail
 
 source /tmp/modules/sources.sh
+source /tmp/modules/versions/base.env
 [[ ${USER_UID} =~ ^[0-9]+$ && ${USER_UID} -gt 0 ]]
 [[ ${USER_GID} =~ ^[0-9]+$ && ${USER_GID} -gt 0 ]]
 if getent passwd "${USERNAME}" || getent passwd "${USER_UID}"; then
@@ -39,22 +40,19 @@ echo 'zsh-newuser-install() { :; }' >> /etc/zshenv
 task_dir=$(mktemp -d)
 trap 'rm -rf "$task_dir"' EXIT
 
-omz_revision=8e3f188f0163b652e8c899bc47aae5ba66cfce45
-suggestions_revision=85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
-highlighting_revision=0c549153c86faeac6078497c9c34a4abb11da001
-fetch "oh-my-zsh-${omz_revision}.tar.gz" \
-    "https://codeload.github.com/ohmyzsh/ohmyzsh/tar.gz/${omz_revision}" \
-    b0c8b5981b27e0295e3018f20a48e545df5ca17d551eb617a66d06daaefd69d9
-fetch "zsh-autosuggestions-${suggestions_revision}.tar.gz" \
-    "https://codeload.github.com/zsh-users/zsh-autosuggestions/tar.gz/${suggestions_revision}" \
-    20665e469e720e674964a66854d5534b9af78cdfd438512746ecd1ade8e819ce
-fetch "zsh-syntax-highlighting-${highlighting_revision}.tar.gz" \
-    "https://codeload.github.com/zsh-users/zsh-syntax-highlighting/tar.gz/${highlighting_revision}" \
-    f33aa1b86af4411e517c2acfff02b56fdf94e873ca5c95687f0f5b65ef7dc871
+fetch "oh-my-zsh-${OMZ_REVISION}.tar.gz" \
+    "https://codeload.github.com/ohmyzsh/ohmyzsh/tar.gz/${OMZ_REVISION}" \
+    "$OMZ_SHA256"
+fetch "zsh-autosuggestions-${SUGGESTIONS_REVISION}.tar.gz" \
+    "https://codeload.github.com/zsh-users/zsh-autosuggestions/tar.gz/${SUGGESTIONS_REVISION}" \
+    "$SUGGESTIONS_SHA256"
+fetch "zsh-syntax-highlighting-${HIGHLIGHTING_REVISION}.tar.gz" \
+    "https://codeload.github.com/zsh-users/zsh-syntax-highlighting/tar.gz/${HIGHLIGHTING_REVISION}" \
+    "$HIGHLIGHTING_SHA256"
 install -d /opt/oh-my-zsh /opt/zsh-autosuggestions /opt/zsh-syntax-highlighting
-tar -xzf "${task_dir}/oh-my-zsh-${omz_revision}.tar.gz" -C /opt/oh-my-zsh --strip-components=1
-tar -xzf "${task_dir}/zsh-autosuggestions-${suggestions_revision}.tar.gz" -C /opt/zsh-autosuggestions --strip-components=1
-tar -xzf "${task_dir}/zsh-syntax-highlighting-${highlighting_revision}.tar.gz" -C /opt/zsh-syntax-highlighting --strip-components=1
+tar -xzf "${task_dir}/oh-my-zsh-${OMZ_REVISION}.tar.gz" -C /opt/oh-my-zsh --strip-components=1
+tar -xzf "${task_dir}/zsh-autosuggestions-${SUGGESTIONS_REVISION}.tar.gz" -C /opt/zsh-autosuggestions --strip-components=1
+tar -xzf "${task_dir}/zsh-syntax-highlighting-${HIGHLIGHTING_REVISION}.tar.gz" -C /opt/zsh-syntax-highlighting --strip-components=1
 # Upstream archives carry group-writable directories; compaudit correctly rejects
 # them when root owns a shared installation. Keep its security check enabled.
 chmod -R go-w /opt/oh-my-zsh /opt/zsh-autosuggestions /opt/zsh-syntax-highlighting
@@ -62,25 +60,22 @@ chmod -R go-w /opt/oh-my-zsh /opt/zsh-autosuggestions /opt/zsh-syntax-highlighti
 case "${TARGETARCH}" in
     amd64)
         rust_arch=x86_64
-        eza_sha=35c70c5c43c29108075e58b893234c67ef585f0b53a7eaf8e9e7d4eec9f339b4
-        zoxide_sha=566b8401ac2bf1bb8e3c7f823fc7061624b86ad330862ba99bcebd478dce19b0
-        tini_sha=c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee ;;
+        eza_sha=$EZA_AMD64_SHA256
+        zoxide_sha=$ZOXIDE_AMD64_SHA256
+        tini_sha=$TINI_AMD64_SHA256 ;;
     arm64)
         rust_arch=aarch64
-        eza_sha=40b87ae8628aa2ff0f0d2dc24ab52f689631366385c3da630bae745671fd71ec
-        zoxide_sha=e45793bd38b9ef8aedfda080180a8e34a34ff09a66b0c01f4c610d7ef0ee1bf5
-        tini_sha=eae1d3aa50c48fb23b8cbdf4e369d0910dfc538566bfd09df89a774aa84a48b9 ;;
+        eza_sha=$EZA_ARM64_SHA256
+        zoxide_sha=$ZOXIDE_ARM64_SHA256
+        tini_sha=$TINI_ARM64_SHA256 ;;
     *) echo "Unsupported target architecture: ${TARGETARCH}" >&2; exit 1 ;;
 esac
-eza_version=0.23.5
-zoxide_version=0.11.0
-tini_version=0.19.0
-eza_archive="eza-${eza_version}-${rust_arch}-unknown-linux-gnu.tar.gz"
-zoxide_archive="zoxide-${zoxide_version}-${rust_arch}-unknown-linux-musl.tar.gz"
-tini_binary="tini-${tini_version}-static-${TARGETARCH}"
-fetch "$eza_archive" "https://github.com/eza-community/eza/releases/download/v${eza_version}/eza_${rust_arch}-unknown-linux-gnu.tar.gz" "$eza_sha"
-fetch "$zoxide_archive" "https://github.com/ajeetdsouza/zoxide/releases/download/v${zoxide_version}/${zoxide_archive}" "$zoxide_sha"
-fetch "$tini_binary" "https://github.com/krallin/tini/releases/download/v${tini_version}/tini-static-${TARGETARCH}" "$tini_sha"
+eza_archive="eza-${EZA_VERSION}-${rust_arch}-unknown-linux-gnu.tar.gz"
+zoxide_archive="zoxide-${ZOXIDE_VERSION}-${rust_arch}-unknown-linux-musl.tar.gz"
+tini_binary="tini-${TINI_VERSION}-static-${TARGETARCH}"
+fetch "$eza_archive" "https://github.com/eza-community/eza/releases/download/v${EZA_VERSION}/eza_${rust_arch}-unknown-linux-gnu.tar.gz" "$eza_sha"
+fetch "$zoxide_archive" "https://github.com/ajeetdsouza/zoxide/releases/download/v${ZOXIDE_VERSION}/${zoxide_archive}" "$zoxide_sha"
+fetch "$tini_binary" "https://github.com/krallin/tini/releases/download/v${TINI_VERSION}/tini-static-${TARGETARCH}" "$tini_sha"
 tar -xzf "${task_dir}/${eza_archive}" -C "$task_dir"
 tar -xzf "${task_dir}/${zoxide_archive}" -C "$task_dir"
 install -m 0755 "${task_dir}/eza" "${task_dir}/zoxide" /usr/local/bin/
@@ -90,8 +85,8 @@ zoxide --version
 tini --version
 
 install -d /opt/dev-environment /etc/dev-environment
-python3 - "$omz_revision" "$suggestions_revision" "$highlighting_revision" \
-    "$eza_version" "$zoxide_version" "$tini_version" <<'PY'
+python3 - "$OMZ_REVISION" "$SUGGESTIONS_REVISION" "$HIGHLIGHTING_REVISION" \
+    "$EZA_VERSION" "$ZOXIDE_VERSION" "$TINI_VERSION" <<'PY'
 import json
 from pathlib import Path
 import sys
