@@ -20,6 +20,25 @@ groups = {
 }
 installed = json.loads(Path('/etc/dev-environment/versions.json').read_text())
 external_versions = installed['external_tools']
+if 'boost' in installed:
+    groups['C++ build and debug'] = 'gcc g++ clang clang++ clang-tidy clang-format make cmake ninja meson autoconf automake libtool pkg-config ccache gdb lldb cppcheck valgrind objdump readelf nm strings ldd strace ltrace patchelf'
+    groups['Thrift'] = 'thrift'
+if 'python' in installed:
+    python_version = installed['python']['version']
+    for command in ('python', 'python3', 'python-tools'):
+        external_versions[command] = python_version
+    pip_version = run('/opt/python/bin/python3', '-c', 'import importlib.metadata; print(importlib.metadata.version("pip"))')
+    external_versions.update(pip=pip_version, pip3=pip_version)
+    python_commands = {
+        'ruff': 'ruff', 'ty': 'ty', 'mypy': 'mypy', 'pytest': 'pytest',
+        'coverage': 'coverage', 'ipython': 'ipython', 'pyproject-build': 'build',
+        'twine': 'twine', 'pre-commit': 'pre-commit', 'tox': 'tox', 'nox': 'nox',
+        'pip-audit': 'pip-audit', 'auditwheel': 'auditwheel', 'cython': 'cython',
+        'meson': 'meson',
+    }
+    for command, package in python_commands.items():
+        external_versions[command] = installed['python_packages'][package]
+    groups['Python development'] = 'python python3 python-tools pip pip3 uv uvx ' + ' '.join(python_commands)
 tools = []
 for group, commands in groups.items():
     for command in commands.split():
@@ -35,6 +54,7 @@ for group, commands in groups.items():
 
 packages = sorted(run("rpm", "-qa", "--qf", "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n").splitlines())
 versions = {
+    **installed,
     "os": run("cat", "/etc/almalinux-release"),
     "architecture": run("uname", "-m"),
     "rpm_packages": packages,
@@ -42,6 +62,10 @@ versions = {
     "shell_revisions": installed['shell_revisions'],
     "rpm_reproducibility": "Installed NEVRAs recorded; connected RPM repositories remain mutable until an archived package set is supplied.",
 }
+if 'python' in installed:
+    versions['shared_libraries'] = sorted(str(p) for directory in
+        ('/opt/python/lib', '/opt/boost/lib', '/usr/local/lib', '/usr/local/lib64')
+        for p in Path(directory).glob('*.so*'))
 output = Path("/etc/dev-environment")
 for name, value in (("tools.json", tools), ("versions.json", versions)):
     (output / name).write_text(json.dumps(value, indent=2) + "\n")
@@ -52,9 +76,16 @@ examples = {
     "Archives": "`tar -tf archive.tar`; `7z l archive.7z`; `zstd -d input.zst`",
     "Git and network": "`git status`; `git lfs env`; `curl -I https://example.com`; `dig example.com`",
     "Process management": "`ps -ef`; `tini -- command`",
+    "C++ build and debug": "`cmake -S . -B build -G Ninja`; `cmake --build build`; `gdb ./build/program`",
+    "Thrift": "`thrift --gen py schema.thrift`; `thrift --gen cpp schema.thrift`",
+    "Python development": "`uv venv --python /opt/python/bin/python3 .venv`; `ruff check .`; `python-tools -m build --no-isolation`; `pytest`; `auditwheel show dist/*.whl`",
 }
 lines = ["# Development environment capabilities", "", "Installed tools work independently of project dependencies.", ""]
 for group, commands in groups.items():
     lines.extend((f"## {group}", "", commands, "", examples[group], ""))
 lines.extend(("See `tools.json` for executable paths and `versions.json` for installed component versions.", ""))
+if 'python' in installed:
+    lines.extend(("Python: `/opt/python/bin/python3`. Supplied dev tools: `python-tools` (`/opt/python-tools`).",
+                  "Use a project venv with declared dependencies; the supplied tools are not its dependency contract.",
+                  "Boost headers/libraries: `/opt/boost`; shared-library paths are listed in `versions.json`.", ""))
 (output / "capabilities.md").write_text("\n".join(lines))

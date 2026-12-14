@@ -1,7 +1,8 @@
 # Implementation plan
 
-Status: authorized on 2026-12-13; the local connected base milestone is complete.
-Specialized images and the full product release are not implemented yet.
+Status: authorized on 2026-12-13; the connected base and Python/native-wheel
+milestones are complete on native arm64 and emulated amd64. The full family is
+incomplete.
 Keep each milestone small enough to explain, build and validate.
 [Requirements](REQUIREMENTS.md) remain the acceptance contract;
 the [technical specification](TECHNICAL-SPEC.md) describes the chosen mechanism.
@@ -36,10 +37,23 @@ Acceptance: AC-01/02, relevant portions of AC-05/06/08/09/12. Actual commands an
 results will be recorded here; an available builder is not evidence of a pass.
 
 Done: one working base, build interface, inventory, offline smoke test and minimal
-examples. Historical repository files and image archives removed; the working
-tree contains 16 source/documentation files. Existing Docker images were kept.
+examples. Historical repository files and image archives removed. Existing
+Docker images were kept.
 
 ## 3. Language images
+
+Python implementation authorized on 2026-12-13: latest 3.14 and 3.15 patch
+releases, each with GIL and free-threaded builds; latest Thrift, Boost/C++ wheel
+build support and matching shared libraries, plus modern Python development
+tools. Exact verified source pins are CPython 3.14.11 / 3.15.3, Boost 1.93.0,
+Thrift 0.25.0 and uv 0.13.15. Python tool dependencies are hash-locked in
+`modules/python-tools.lock`. Source URLs/checksums remain beside installation.
+Tags use image release `0.1.0` without a redundant `dev` suffix.
+
+Done: all four variants built and passed `tests/python.sh` with `--network none`
+on native arm64 and emulated amd64. This covers real Boost.Python wheel
+build/import, matching shared libraries, GIL state, a clean venv, Python tools
+and Thrift C++/Python round trips. See the validation record below.
 
 Implement Python, C/C++, Node, Java, Rust and Go in small validated increments.
 Choose versions from verified sources; keep the installation code shared with
@@ -130,4 +144,37 @@ Neither checked the first-user wizard case.
 
 The CLI test does not establish a VS Code GUI attach or Linux UID remapping.
 Actual restricted mirrors/CA/proxy and a prepositioned air-gapped build remain
-unverified. Review corrections are uncommitted; no push or publishing was run.
+unverified. Review corrections are recorded in commit `452ba71`.
+
+### Python/native-wheel milestone, 2026-12-13
+
+Implemented four variants using shared native installation and one parameterized
+CPython/Boost.Python build. Runtime remains non-root with the established home,
+workspace, shell and init. Image versions now omit the redundant `dev` suffix.
+Final-stage inventory/labels do not invalidate the shared installation cache.
+
+Validation exposed and corrected: the build argument must be `PYTHON_VARIANT`
+because CPython reserves `PYTHON_GIL`; CPython 3.15 needs system libmpdec for
+`_decimal`; cp315t/arm64 psutil requires a source build with locked backends;
+an external symlink does not preserve venv discovery, so `python-tools` is a
+small executable wrapper. Boost.Container 1.93 is now header-only upstream;
+the fixture exercises PMR allocation instead of expecting an obsolete `.so`.
+The Boost.Python no-GIL declaration requires its `HAS_CXX11` compile definition.
+
+| Executed command or check | Result |
+|---|---|
+| `docker buildx bake dev-base --load --progress plain` | Passed; native arm64 `dev-base:0.1.0` |
+| Base offline test with empty home, dropped capabilities and no-new-privileges | Passed on arm64 after the shared-source/inventory refactor |
+| `docker buildx build --platform linux/amd64 --target dev-base --tag dev-base:0.1.0-amd64 --load --progress plain .` and base offline smoke | Passed under emulation |
+| `docker buildx bake dev-python315-nogil --load --progress plain` and `docker buildx bake dev-python314 dev-python314-nogil dev-python315 --load --progress plain` | Passed on native arm64; final builds reused CPython/Boost layers after wrapper/pip/inventory corrections |
+| `docker run --rm --network none --mount type=bind,source="$PWD/tests",target=/checks,readonly dev-python:<variant>-0.1.0 bash /checks/python.sh` for `3.14`, `3.14-nogil`, `3.15`, `3.15-nogil` | All four passed on native arm64: base smoke/TTY, inventory versions, Python stdlib, shared libraries, Boost.Python+Container PMR wheel build/audit/import, concurrent C++ calls, correct GIL state, clean venv isolation, Ruff/mypy/ty/pytest/IPython and Thrift C++/Python Compact round trips |
+| Bake `python --load` with `--set '*.platform=linux/amd64'` and four explicit `<target>.tags=dev-python:<variant>-0.1.0-amd64` overrides | All four connected builds passed under emulation; separate local tags preserve the arm64 images |
+| Same full offline Python smoke with `--platform linux/amd64` and the four `-amd64` tags | All four passed under emulation, including the matching Python ABIs, libquadmath and concurrent no-GIL C++ calls |
+| Bake build of `dev-python315-nogil` with changed `IMAGE_VERSION`/`SOURCE_REVISION` and `output=type=cacheonly` | Passed; every installation/inventory layer remained cached |
+| Shell/Python syntax, Dev Container JSON, local Markdown links and `git diff HEAD --check` | Passed; owner-controlled requirements unchanged |
+
+The fixture wheels require the image's Python/Boost libraries; auditwheel reports
+`manylinux_2_39` compatibility floors for both architectures. This is not
+validation of an arbitrary downstream wheel or of an older glibc deployment.
+Actual restricted indexes/mirrors, offline image builds and Python-image VS Code
+GUI integration remain unverified. No commit, push or image publishing was run.

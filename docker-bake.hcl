@@ -1,5 +1,5 @@
 variable "IMAGE_TAG" {
-  default = "0.1.0-dev"
+  default = "0.1.0"
 }
 
 variable "SOURCE_REVISION" {
@@ -19,4 +19,36 @@ target "dev-base" {
     IMAGE_VERSION = IMAGE_TAG
     SOURCE_REVISION = SOURCE_REVISION
   }
+}
+
+group "python" {
+  targets = ["dev-python314", "dev-python314-nogil", "dev-python315", "dev-python315-nogil"]
+}
+
+target "dev-python314" {
+  inherits = ["dev-base"]
+  target = "dev-python"
+  tags = ["dev-python:3.14-${IMAGE_TAG}"]
+  args = { PYTHON_VERSION = "3.14.11", PYTHON_VARIANT = "gil" }
+}
+
+target "dev-python314-nogil" {
+  inherits = ["dev-base"]
+  target = "dev-python"
+  tags = ["dev-python:3.14-nogil-${IMAGE_TAG}"]
+  args = { PYTHON_VERSION = "3.14.11", PYTHON_VARIANT = "nogil" }
+}
+
+target "dev-python315" {
+  inherits = ["dev-base"]
+  target = "dev-python"
+  tags = ["dev-python:3.15-${IMAGE_TAG}"]
+  args = { PYTHON_VERSION = "3.15.3", PYTHON_VARIANT = "gil" }
+}
+
+target "dev-python315-nogil" {
+  inherits = ["dev-base"]
+  target = "dev-python"
+  tags = ["dev-python:3.15-nogil-${IMAGE_TAG}"]
+  args = { PYTHON_VERSION = "3.15.3", PYTHON_VARIANT = "nogil" }
 }

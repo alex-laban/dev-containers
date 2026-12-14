@@ -2,7 +2,7 @@
 
 # BuildKit follows stage dependencies; dev-base does not need a separate build.
 ARG BASE_IMAGE=docker.io/library/almalinux:10@sha256:ccf217024b3d5e268cc208d1edb384a1edee6359370cf6ea1ecbc42254e57375
-FROM ${BASE_IMAGE} AS dev-base
+FROM ${BASE_IMAGE} AS base-runtime
 
 ARG TARGETARCH
 ARG USERNAME=dev
@@ -11,16 +11,15 @@ ARG USER_GID=1000
 ARG SOURCE_MODE=connected
 ARG ARTIFACT_MIRROR
 
-RUN --mount=type=bind,source=modules/base.sh,target=/tmp/base.sh,ro \
+RUN --mount=type=bind,source=modules/base.sh,target=/tmp/modules/base.sh,ro \
+    --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
     --mount=type=secret,id=repositories.repo \
     --mount=type=secret,id=corporate-ca \
-    bash /tmp/base.sh
+    bash /tmp/modules/base.sh
 
-# Shell/inventory edits reuse the expensive package installation layer.
+# Shell edits reuse the expensive package installation layer.
 COPY modules/shell.zsh /opt/dev-environment/shell.zsh
-RUN --mount=type=bind,source=modules/inventory.py,target=/tmp/inventory.py,ro \
-    python3 /tmp/inventory.py \
-    && printf '\nsource /opt/dev-environment/shell.zsh\n' >> /etc/zshrc
+RUN printf '\nsource /opt/dev-environment/shell.zsh\n' >> /etc/zshrc
 
 ENV HOME=/local \
     LANG=en_US.UTF-8 \
@@ -29,15 +28,61 @@ ENV HOME=/local \
     EDITOR=vim
 ENV PATH="/local/.local/bin:${PATH}"
 
-# Release metadata must not invalidate installation layers.
-ARG IMAGE_VERSION=0.1.0-dev
+USER ${USERNAME}
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/tini", "--"]
+CMD ["zsh"]
+
+# Only final stages receive metadata; derived installation stages never inherit it.
+FROM base-runtime AS dev-base
+USER root
+RUN --mount=type=bind,source=modules/inventory.py,target=/tmp/inventory.py,ro \
+    /usr/bin/python3 /tmp/inventory.py
+USER ${USERNAME}
+ARG IMAGE_VERSION=0.1.0
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.title="dev-base" \
       org.opencontainers.image.description="Non-root AlmaLinux development environment" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}"
 
+FROM base-runtime AS python-native
+USER root
+ARG BUILD_JOBS=4
+RUN --mount=type=bind,source=modules/cpp.sh,target=/tmp/modules/cpp.sh,ro \
+    --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=secret,id=repositories.repo \
+    bash /tmp/modules/cpp.sh
+ENV CMAKE_PREFIX_PATH=/opt/boost \
+    BOOST_ROOT=/opt/boost \
+    PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig \
+    CPATH=/opt/boost/include \
+    LIBRARY_PATH=/opt/boost/lib
+
+FROM python-native AS python-runtime
+ARG PYTHON_VERSION=3.14.11
+ARG PYTHON_VARIANT=gil
+RUN --mount=type=bind,source=modules/python.sh,target=/tmp/modules/python.sh,ro \
+    --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=secret,id=repositories.repo \
+    bash /tmp/modules/python.sh
+ENV PATH="/opt/python/bin:/opt/python-tools/bin:${PATH}"
+
+# Tool dependency changes do not rebuild CPython or Boost.Python.
+RUN --mount=type=bind,source=modules/python-tools.sh,target=/tmp/modules/python-tools.sh,ro \
+    --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/python-tools.lock,target=/tmp/modules/python-tools.lock,ro \
+    --mount=type=secret,id=repositories.repo \
+    --mount=type=secret,id=python-index \
+    bash /tmp/modules/python-tools.sh
+RUN --mount=type=bind,source=modules/inventory.py,target=/tmp/inventory.py,ro \
+    /usr/bin/python3 /tmp/inventory.py
 USER ${USERNAME}
-WORKDIR /work
-ENTRYPOINT ["/usr/local/bin/tini", "--"]
-CMD ["zsh"]
+
+FROM python-runtime AS dev-python
+ARG IMAGE_VERSION=0.1.0
+ARG SOURCE_REVISION=uncommitted
+LABEL org.opencontainers.image.title="dev-python" \
+      org.opencontainers.image.description="Python and native wheel development environment" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}"

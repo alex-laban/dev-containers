@@ -4,8 +4,8 @@ Reusable development environments for engineers and coding agents, built on
 AlmaLinux 10. Containers run as `dev`, use Zsh with Oh My Zsh and the `ys` theme,
 and keep installed tools outside mounted project directories.
 
-The repository is being rebuilt in validated milestones. `dev-base` is the first
-implemented target. The full family and acceptance criteria are defined in
+The repository is being rebuilt in validated milestones. It provides `dev-base`
+and four Python development variants with native wheel tooling. The full family and acceptance criteria are defined in
 [requirements](docs/REQUIREMENTS.md); current progress is in the
 [implementation plan](docs/IMPLEMENTATION-PLAN.md).
 
@@ -18,11 +18,11 @@ docker buildx bake dev-base --load
 ```
 
 This builds the `dev-base` stage in `Dockerfile` for your machine's native Linux
-architecture and loads `dev-base:0.1.0-dev` into your local Docker image store.
+architecture and loads `dev-base:0.1.0` into your local Docker image store.
 It does not publish anything. The same build without Bake is:
 
 ```sh
-docker buildx build --target dev-base --tag dev-base:0.1.0-dev --load .
+docker buildx build --target dev-base --tag dev-base:0.1.0 --load .
 ```
 
 `--target` selects a named Dockerfile stage. `--tag` names the resulting image.
@@ -34,7 +34,7 @@ separate local tag:
 
 ```sh
 docker buildx build --target dev-base --platform linux/amd64 \
-  --tag dev-base:0.1.0-dev-amd64 --load .
+  --tag dev-base:0.1.0-amd64 --load .
 ```
 
 That build may use emulation. A successful emulated test does not establish
@@ -48,9 +48,99 @@ SOURCE_REVISION="$(git rev-parse HEAD)" docker buildx bake dev-base --load
 ```
 
 With direct Buildx, pass `--build-arg SOURCE_REVISION="$(git rev-parse HEAD)"`
-and `--build-arg IMAGE_VERSION=0.1.0-dev`. The revision identifies the committed
+and `--build-arg IMAGE_VERSION=0.1.0`. The revision identifies the committed
 source; local uncommitted edits are not represented by that SHA. The default
 revision label is `uncommitted`.
+
+## Python images
+
+Build all four native-platform variants, or select one:
+
+```sh
+docker buildx bake python --load
+docker buildx bake dev-python315-nogil --load
+```
+
+| Bake target | Local image | CPython |
+|---|---|---|
+| `dev-python314` | `dev-python:3.14-0.1.0` | 3.14.11, GIL |
+| `dev-python314-nogil` | `dev-python:3.14-nogil-0.1.0` | 3.14.11, free-threaded |
+| `dev-python315` | `dev-python:3.15-0.1.0` | 3.15.3, GIL |
+| `dev-python315-nogil` | `dev-python:3.15-nogil-0.1.0` | 3.15.3, free-threaded |
+
+These are development images; version tags do not repeat `dev`. Latest patch
+releases were resolved on 2026-12-13 and pinned with SHA256, rather than selected
+anew during each build. Image release `0.1.0` is separate from the Python version.
+All four variants passed offline smoke tests on native arm64 and emulated amd64.
+Local amd64 validation tags append `-amd64`; add `--platform linux/amd64` and
+that tag suffix to the direct build below when building amd64 on an arm64 host.
+
+The direct build for the last variant is:
+
+```sh
+docker buildx build --target dev-python \
+  --build-arg PYTHON_VERSION=3.15.3 --build-arg PYTHON_VARIANT=nogil \
+  --tag dev-python:3.15-nogil-0.1.0 --load .
+```
+
+All variants contain shared CPython under `/opt/python`, matching Boost.Python
+and Boost 1.93.0 headers/shared libraries under `/opt/boost`, and Thrift 0.25.0
+compiler, C++ headers/shared libraries and Python runtime. GCC/G++/Fortran,
+Clang, CMake/Ninja/Meson, Autotools, pkg-config, ccache, GDB/LLDB and native
+diagnostic tools remain installed. Native dependencies include OpenSSL, ICU,
+XML, compression libraries, BLAS/LAPACK and the C++/Fortran runtimes; x86_64 also
+includes libquadmath. The dynamic linker is configured during the build.
+
+Boost.Container 1.93 is header-only, including its PMR allocators; upstream no
+longer produces `libboost_container.so`. The wheel fixture compiles and uses its
+PMR vector. Existing wheels linked to older Boost shared-library SONAMEs need
+rebuilding from source against this image's Boost and Python ABI.
+
+`python`, `python3` and `pip` use the selected CPython. Supplied Python development
+tools live in `/opt/python-tools`, a separate venv using that same interpreter.
+Its CLIs are on PATH: uv/uvx, Ruff, ty, mypy, pytest with coverage/xdist,
+Hypothesis, IPython, build, Twine, pre-commit, tox/nox, pip-audit, auditwheel and
+Cython. Native backends include setuptools/wheel, meson-python, scikit-build-core
+and pybind11. The complete direct/transitive set and hashes are in
+`modules/python-tools.lock`; `python-tools` invokes its interpreter explicitly.
+No Git hook is activated automatically.
+The matching Thrift Python runtime is available through `python-tools`; projects
+declare their own `thrift` dependency.
+
+To deliberately refresh tool pins, run from the repository root inside a Python
+image with the repository mounted writable:
+
+```sh
+uv pip compile modules/python-tools.in --upgrade --universal --python-version 3.14 \
+  --generate-hashes --no-header --no-annotate -o modules/python-tools.lock
+```
+
+Then rebuild and test all four variants. Updating uv also requires its version
+and both architecture checksums in `modules/python-tools.sh` to match.
+
+Create a project environment with `uv venv --python /opt/python/bin/python3 .venv`
+and declare project and build dependencies in its manifests. Supplied libraries
+are not inherited by a fresh venv. For an ad hoc build using the supplied
+backends, use `python-tools -m build --no-isolation`. Data/scientific Python
+libraries belong to the later `dev-data` milestone.
+
+Test a built variant offline:
+
+```sh
+docker run --rm --network none \
+  --mount type=bind,source="$PWD/tests",target=/checks,readonly \
+  dev-python:3.15-nogil-0.1.0 bash /checks/python.sh
+```
+
+The test builds a Boost.Python wheel, installs it into a clean venv and calls its
+C++ function, checks shared-library resolution and GIL state after import, then
+generates/round-trips Thrift data in C++ and Python. Free-threaded extensions need
+the correct ABI and an explicit no-GIL declaration; a GIL wheel cannot be reused
+unchanged. The image does not force `PYTHON_GIL=0` to hide an incompatible module.
+The Boost 1.93 fixture enables its variadic module API with `HAS_CXX11` and uses
+`mod_gil_not_used`; see `tests/fixtures/python-native/setup.py` and `native.cpp`.
+AlmaLinux 10 builds do not by themselves guarantee compatibility with older
+glibc runtimes; inspect and test wheels for their intended deployment platform.
 
 ## Understand and change the build
 
@@ -68,7 +158,7 @@ add a named Dockerfile stage and a Bake target. Reuse a capability's script
 instead of copying its installation commands.
 
 Change interactive preferences through runtime settings or your `.zshrc`; for
-example, `docker run --rm -it -e EDITOR=nano dev-base:0.1.0-dev` needs no second
+example, `docker run --rm -it -e EDITOR=nano dev-base:0.1.0` needs no second
 base image.
 
 The [technical specification](docs/TECHNICAL-SPEC.md) explains the image graph,
@@ -79,11 +169,11 @@ toolbox isolation and compatibility decisions.
 ```sh
 docker run --rm -it \
   --mount type=bind,source="$PWD",target=/work \
-  dev-base:0.1.0-dev
+  dev-base:0.1.0
 
 docker run --rm --network none \
   --mount type=bind,source="$PWD/tests",target=/checks,readonly \
-  dev-base:0.1.0-dev bash /checks/base.sh
+  dev-base:0.1.0 bash /checks/base.sh
 ```
 
 The default user has no sudo access. No host home, Docker socket or credentials
@@ -96,7 +186,7 @@ On Linux, match bind-mount ownership using Dev Containers UID mapping or build
 arguments:
 
 ```sh
-docker buildx build --target dev-base --tag dev-base:0.1.0-dev --load \
+docker buildx build --target dev-base --tag dev-base:0.1.0 --load \
   --build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)" .
 ```
 
@@ -134,7 +224,7 @@ covering all required packages and keys, and an artifact mirror containing the
 exact filenames/checksums in `modules/base.sh`:
 
 ```sh
-docker buildx build --target dev-base --tag dev-base:0.1.0-dev --load \
+docker buildx build --target dev-base --tag dev-base:0.1.0 --load \
   --build-arg BASE_IMAGE=registry.example/almalinux:10 \
   --build-arg SOURCE_MODE=restricted \
   --build-arg ARTIFACT_MIRROR=https://artifacts.example/dev-base \
@@ -146,6 +236,15 @@ uses only the supplied artifact mirror, with no public fallback. This does not
 provision the base/frontend or make a build air-gapped by itself. Use digest-pinned
 private base/frontend references for releases. Internal-source builds remain
 unverified until those sources are supplied.
+
+Python builds additionally use the versioned artifacts in `modules/cpp.sh`,
+`modules/python.sh` and `modules/python-tools.sh`. Restricted Python builds also
+require `--secret id=python-index,src=/path/to/index-url.txt`: one approved Python
+index URL, optionally with credentials. Only that index is used; PyPI is not a
+fallback. The index must provide the locked wheels/source distributions for the
+selected Python ABI and architecture. Native sources use locked build backends
+without fetching extra build dependencies. Credentials are not written to
+inventory or image metadata.
 
 An optional PEM CA bundle can be supplied with
 `--secret id=corporate-ca,src=/path/to/ca.pem`. The host and builder may also need

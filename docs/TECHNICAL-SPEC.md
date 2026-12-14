@@ -33,8 +33,9 @@ One multi-stage Dockerfile defines the image family:
 
 ```text
 AlmaLinux 10
-  └─ dev-base
-       ├─ dev-python ─ dev-data
+  └─ base-runtime
+       ├─ dev-base
+       ├─ python-native ─ dev-python (four variants) ─ dev-data
        ├─ dev-node
        ├─ dev-java
        ├─ dev-cpp
@@ -44,7 +45,10 @@ AlmaLinux 10
        └─ dev-all (the same approved modules, in explicit dependency order)
 ```
 
-Every final image inherits `dev-base`. A capability's installation script is used
+Every final image inherits the common `base-runtime` stage; `dev-base` adds its
+inventory and release labels. Final metadata is kept out of shared installation
+stages so a source-revision change cannot invalidate their caches.
+A capability's installation script is used
 by both its specialized stage and `dev-all`. Copy only named build outputs from
 builder stages, never complete filesystems. Run system installation as root and
 restore the development user in each final stage.
@@ -109,6 +113,16 @@ against installed commands and versions. A small script is sufficient; there is
 no runtime tool registry or agent dependency.
 
 ## Dependency sources and releases
+
+The Python milestone uses a shared native installation stage (`modules/cpp.sh`)
+and one CPython/Boost.Python script (`modules/python.sh`) parameterized by exact
+`PYTHON_VERSION` and `PYTHON_VARIANT=gil|nogil`. `modules/sources.sh` centralizes
+the source/mirror/checksum mechanism used by all three installers. The four Bake
+targets share native build results without requiring a separately loaded image.
+Installed Python dev tools use the selected interpreter in `/opt/python-tools`,
+with a hash-locked dependency set. They do not populate the project interpreter's
+site-packages. A clean-venv native wheel fixture verifies that distinction and
+checks actual GIL state after importing an explicitly no-GIL-capable extension.
 
 Connected and restricted builds use the same installation logic with explicit
 source inputs. Restricted configuration must disable public repositories and

@@ -1,6 +1,6 @@
 {
   "name": "Development environment",
-  "image": "dev-base:0.1.0-dev",
+  "image": "dev-base:0.1.0",
   "remoteUser": "dev",
   "updateRemoteUserUID": true,
   "init": true,

@@ -30,8 +30,8 @@ for tool in json.loads((root / 'tools.json').read_text()):
     assert re.fullmatch(r'[0-9][0-9A-Za-z.+:~_-]*', tool['version']), tool
     if tool['command'] in versions['external_tools']:
         assert tool['version'] == versions['external_tools'][tool['command']], tool
-        banner = subprocess.check_output([tool['path'], '--version'], text=True)
-        assert re.search(r'(?<![\d.])v?(\d+\.\d+\.\d+)(?![\d.])', banner).group(1) == tool['version'], tool
+        banner = subprocess.check_output([tool['path'], '--version'], text=True, stderr=subprocess.STDOUT)
+        assert re.search(rf'(?<![\w.])v?{re.escape(tool["version"])}(?![\w.])', banner), tool
     else:
         actual = subprocess.check_output(['rpm', '-qf', '--qf', '%{NAME}\t%{VERSION}-%{RELEASE}', tool['path']], text=True)
         assert actual == f"{tool['package']}\t{tool['version']}", tool

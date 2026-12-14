@@ -1,0 +1,25 @@
+# CLI tools and native wheel backends; isolated from project interpreters.
+pip
+uv==0.13.15
+ruff
+ty
+mypy
+pytest
+pytest-cov
+pytest-xdist
+coverage
+hypothesis
+ipython
+build
+setuptools
+wheel
+twine
+pre-commit
+tox
+nox
+pip-audit
+auditwheel
+cython
+meson-python
+scikit-build-core
+pybind11

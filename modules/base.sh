@@ -2,17 +2,7 @@
 # Common system, shell and user setup. Called as root by the Dockerfile.
 set -euo pipefail
 
-case "${SOURCE_MODE}" in
-    connected) ;;
-    restricted)
-        test -s /run/secrets/repositories.repo || {
-            echo 'Restricted builds require the repositories.repo build secret.' >&2; exit 1;
-        }
-        test -n "${ARTIFACT_MIRROR:-}" || {
-            echo 'Restricted builds require ARTIFACT_MIRROR; public fallback is disabled.' >&2; exit 1;
-        } ;;
-    *) echo "Unknown SOURCE_MODE: ${SOURCE_MODE}" >&2; exit 1 ;;
-esac
+source /tmp/modules/sources.sh
 [[ ${USER_UID} =~ ^[0-9]+$ && ${USER_UID} -gt 0 ]]
 [[ ${USER_GID} =~ ^[0-9]+$ && ${USER_GID} -gt 0 ]]
 if getent passwd "${USERNAME}" || getent passwd "${USER_UID}"; then
@@ -25,11 +15,7 @@ if [[ -s /run/secrets/corporate-ca ]]; then
     update-ca-trust
 fi
 
-dnf_options=(--setopt=install_weak_deps=false)
-if [[ -s /run/secrets/repositories.repo ]]; then
-    # Only the supplied .repo file is visible to DNF; image defaults are excluded.
-    dnf_options+=(--setopt=reposdir=/run/secrets)
-else
+if [[ ! -s /run/secrets/repositories.repo ]]; then
     dnf -y install --setopt=install_weak_deps=false dnf-plugins-core epel-release
     dnf config-manager --set-enabled crb
 fi
@@ -52,17 +38,6 @@ echo 'zsh-newuser-install() { :; }' >> /etc/zshenv
 
 task_dir=$(mktemp -d)
 trap 'rm -rf "$task_dir"' EXIT
-
-# The same named artifacts can be supplied by an approved mirror. No retry on a
-# different source: a missing or corrupt artifact fails the build.
-fetch() {
-    local name=$1 url=$2 checksum=$3
-    if [[ -n ${ARTIFACT_MIRROR:-} ]]; then
-        url="${ARTIFACT_MIRROR%/}/${name}"
-    fi
-    curl --fail --silent --show-error --location "$url" -o "${task_dir}/${name}"
-    printf '%s  %s\n' "$checksum" "${task_dir}/${name}" | sha256sum --check --status
-}
 
 omz_revision=8e3f188f0163b652e8c899bc47aae5ba66cfce45
 suggestions_revision=85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
