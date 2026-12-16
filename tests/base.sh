@@ -38,6 +38,11 @@ for tool in json.loads((root / 'tools.json').read_text()):
 assert versions['rpm_packages']
 assert len(versions['shell_revisions']) == 3
 assert (root / 'capabilities.md').stat().st_size > 0
+docker = versions['docker']
+assert re.search(rf'\b{re.escape(docker["client"])}\b', subprocess.check_output(['docker', '--version'], text=True))
+assert subprocess.check_output(['docker', 'compose', 'version', '--short'], text=True).strip().lstrip('v') == docker['compose']
+assert re.search(rf'\bv?{re.escape(docker["buildx"])}\b', subprocess.check_output(['docker', 'buildx', 'version'], text=True))
+assert shutil.which('dockerd') is None
 PY
 
 # A real TTY and no startup files are needed to trigger zsh's first-user wizard.

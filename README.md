@@ -19,11 +19,11 @@ docker buildx bake dev-base --load
 ```
 
 This builds the `dev-base` stage in `Dockerfile` for your machine's native Linux
-architecture and loads `dev-base:0.1.0` into your local Docker image store.
+architecture and loads `dev-base:0.2.0` into your local Docker image store.
 It does not publish anything. The same build without Bake is:
 
 ```sh
-docker buildx build --target dev-base --tag dev-base:0.1.0 --load .
+docker buildx build --target dev-base --tag dev-base:0.2.0 --load .
 ```
 
 `--target` selects a named Dockerfile stage. `--tag` names the resulting image.
@@ -35,7 +35,7 @@ separate local tag:
 
 ```sh
 docker buildx build --target dev-base --platform linux/amd64 \
-  --tag dev-base:0.1.0-amd64 --load .
+  --tag dev-base:0.2.0-amd64 --load .
 ```
 
 That build may use emulation. A successful emulated test does not establish
@@ -49,7 +49,7 @@ SOURCE_REVISION="$(git rev-parse HEAD)" docker buildx bake dev-base --load
 ```
 
 With direct Buildx, pass `--build-arg SOURCE_REVISION="$(git rev-parse HEAD)"`
-and `--build-arg IMAGE_VERSION=0.1.0`. The revision identifies the committed
+and `--build-arg IMAGE_VERSION=0.2.0`. The revision identifies the committed
 source; local uncommitted edits are not represented by that SHA. The default
 revision label is `uncommitted`.
 
@@ -64,15 +64,18 @@ docker buildx bake dev-python315-nogil --load
 
 | Bake target | Local image | CPython |
 |---|---|---|
-| `dev-python314` | `dev-python:3.14-0.1.0` | 3.14.11, GIL |
-| `dev-python314-nogil` | `dev-python:3.14-nogil-0.1.0` | 3.14.11, free-threaded |
-| `dev-python315` | `dev-python:3.15-0.1.0` | 3.15.3, GIL |
-| `dev-python315-nogil` | `dev-python:3.15-nogil-0.1.0` | 3.15.3, free-threaded |
+| `dev-python314` | `dev-python:3.14-0.2.0` | 3.14.11, GIL |
+| `dev-python314-nogil` | `dev-python:3.14-nogil-0.2.0` | 3.14.11, free-threaded |
+| `dev-python315` | `dev-python:3.15-0.2.0` | 3.15.3, GIL |
+| `dev-python315-nogil` | `dev-python:3.15-nogil-0.2.0` | 3.15.3, free-threaded |
 
 These are development images; version tags do not repeat `dev`. Latest patch
 releases were resolved on 2026-12-13 and pinned with SHA256, rather than selected
-anew during each build. Image release `0.1.0` is separate from the Python version.
-All four variants passed offline smoke tests on native arm64 and emulated amd64.
+anew during each build. Image release `0.2.0` is separate from the Python version.
+The four default variants passed offline tests at release `0.1.0`. Release
+`0.2.0` is currently validated for `dev-base` and the Python 3.14 / Boost 1.90
+compatibility target on native arm64 and emulated amd64; the other Python
+variants have not been rebuilt and validated for `0.2.0`.
 Local amd64 validation tags append `-amd64`; add `--platform linux/amd64` and
 that tag suffix to the direct build below when building amd64 on an arm64 host.
 
@@ -81,7 +84,7 @@ The direct build for the last variant is:
 ```sh
 docker buildx build --target dev-python \
   --build-arg PYTHON_VERSION=3.15 --build-arg PYTHON_VARIANT=nogil \
-  --tag dev-python:3.15-nogil-0.1.0 --load .
+  --tag dev-python:3.15-nogil-0.2.0 --load .
 ```
 
 The four default variants contain shared CPython under `/opt/python`, matching Boost.Python
@@ -97,7 +100,7 @@ longer produces `libboost_container.so`. The wheel fixture compiles and uses its
 PMR vector. Wheels need matching Boost SONAMEs and the correct Python ABI.
 
 For existing CPython 3.14 GIL wheels linked to Boost 1.90.0, build the explicit
-compatibility target. The four default targets remain unchanged:
+compatibility target. The four default targets continue to select Boost 1.93.0:
 
 ```sh
 docker buildx bake dev-python314-boost190 --load
@@ -105,7 +108,7 @@ docker buildx bake dev-python314-boost190 --load
 TAG_SUFFIX=-amd64 docker buildx bake dev-python314-boost190 --load --set '*.platform=linux/amd64'
 ```
 
-This produces `dev-python:3.14-boost1.90-0.1.0` (or the `-amd64` tag), with
+This produces `dev-python:3.14-boost1.90-0.2.0` (or the `-amd64` tag), with
 CPython 3.14.11, Boost.Python and the required shared Boost 1.90.0 components, including
 Program Options, Thread, Regex, Graph, Container, Atomic, Chrono and Date Time.
 XML, LAPACK and the other native dependencies are installed by the same shared
@@ -117,7 +120,7 @@ Run its offline smoke test with:
 ```sh
 docker run --rm --network none \
   --mount type=bind,source="$PWD/tests",target=/checks,readonly \
-  dev-python:3.14-boost1.90-0.1.0 bash /checks/python.sh
+  dev-python:3.14-boost1.90-0.2.0 bash /checks/python.sh
 ```
 
 `python`, `python3` and `pip` use the selected CPython. Supplied Python development
@@ -159,7 +162,7 @@ Test a built variant offline:
 ```sh
 docker run --rm --network none \
   --mount type=bind,source="$PWD/tests",target=/checks,readonly \
-  dev-python:3.15-nogil-0.1.0 bash /checks/python.sh
+  dev-python:3.15-nogil-0.2.0 bash /checks/python.sh
 ```
 
 The test builds a Boost.Python wheel, installs it into a clean venv and calls its
@@ -186,7 +189,7 @@ glibc runtimes; inspect and test wheels for their intended deployment platform.
 5. `docker-bake.hcl` supplies convenient target names and local image tags.
 
 External versions/revisions and SHA256 pins are grouped in `modules/versions/`:
-`base.env`, `cpp.env`, `python.env`, `python-tools.env`. View the releases with:
+`base.env`, `cpp.env`, `python.env`, `python-tools.env`, `docker.env`. View the releases with:
 
 ```sh
 rg '_(VERSION|REVISION)=' modules/versions
@@ -204,7 +207,7 @@ add a named Dockerfile stage and a Bake target. Reuse a capability's script
 instead of copying its installation commands.
 
 Change interactive preferences through runtime settings or your `.zshrc`; for
-example, `docker run --rm -it -e EDITOR=nano dev-base:0.1.0` needs no second
+example, `docker run --rm -it -e EDITOR=nano dev-base:0.2.0` needs no second
 base image.
 
 The [technical specification](docs/TECHNICAL-SPEC.md) explains the image graph,
@@ -212,20 +215,20 @@ toolbox isolation and compatibility decisions.
 
 ## Run and test
 
-Build the five targets for the native platform, then (on an arm64 host) amd64:
+Build the six targets for the native platform, then (on an arm64 host) amd64:
 
 ```sh
-docker buildx bake dev-base python --load
-TAG_SUFFIX=-amd64 docker buildx bake dev-base python --load --set '*.platform=linux/amd64'
+docker buildx bake dev-base python dev-python314-boost190 --load
+TAG_SUFFIX=-amd64 docker buildx bake dev-base python dev-python314-boost190 --load --set '*.platform=linux/amd64'
 ```
 
-Run the full ten-image matrix with one command:
+Run the full twelve-image matrix with one command:
 
 ```sh
-bash tests/run.sh 0.1.0
+bash tests/run.sh 0.2.0
 ```
 
-Use `bash tests/run.sh 0.1.0 arm64` or `amd64` for one architecture. Native tags
+Use `bash tests/run.sh 0.2.0 arm64` or `amd64` for one architecture. Native tags
 have no architecture suffix; other-platform tags append `-<architecture>`.
 The runner checks local image architecture, never pulls images, reports each
 case and exits nonzero if any test fails. Logs go to `dist/test-results/`, or
@@ -241,11 +244,11 @@ still require validation against supplied approved mirrors.
 ```sh
 docker run --rm -it \
   --mount type=bind,source="$PWD",target=/work \
-  dev-base:0.1.0
+  dev-base:0.2.0
 
 docker run --rm --network none \
   --mount type=bind,source="$PWD/tests",target=/checks,readonly \
-  dev-base:0.1.0 bash /checks/base.sh
+  dev-base:0.2.0 bash /checks/base.sh
 ```
 
 The default user has no sudo access. No host home, Docker socket or credentials
@@ -258,7 +261,7 @@ On Linux, match bind-mount ownership using Dev Containers UID mapping or build
 arguments:
 
 ```sh
-docker buildx build --target dev-base --tag dev-base:0.1.0 --load \
+docker buildx build --target dev-base --tag dev-base:0.2.0 --load \
   --build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)" .
 ```
 
@@ -266,6 +269,47 @@ docker buildx build --target dev-base --tag dev-base:0.1.0 --load \
 existing group with the requested GID is reused. Optional persistent home mounts
 should use a directory dedicated to the project, owned by the container user.
 The container does not change ownership of host files at startup.
+
+## Docker from a Dev Container
+
+Release `0.2.0` restores Docker CLI 29.10.2, Compose 5.8.1 and Buildx 0.39.1.
+The common installer is `modules/docker.sh`, with checksummed and signature-checked
+[official AlmaLinux 10 client RPMs](https://docs.docker.com/engine/install/almalinux/)
+pinned in `modules/versions/docker.env`.
+It runs before inventory in each final image, so client updates reuse the C++
+and CPython installation layers. The image supplies clients; daemon access is
+configured explicitly by the consuming project.
+
+For a Linux/WSL host with Docker, copy the files from
+[the opt-in example](examples/docker-devcontainer/devcontainer.json) into the
+project's `.devcontainer/` directory. Copy `.env.example` to `.env` beside
+`compose.yaml`, set `DOCKER_SOCKET_PATH` to the host socket, and set
+`DOCKER_SOCKET_GID` to the numeric result of this command on that host:
+
+```sh
+stat -c '%g' /var/run/docker.sock
+```
+
+For an existing Compose project, add the example's `group_add` to its actual
+development service and use the new image tag. Remove an old startup hook such
+as `sudo chmod 666 /var/run/docker.sock`. Supplementary group access preserves
+the socket's owner/mode and works even if that GID has another name inside the
+container. No sudo or privileged runtime flag is needed. Recreate the Dev
+Container after changing its groups. Access to this socket lets the container
+control the host Docker daemon; the normal example mounts no socket.
+
+Run the explicit integration test against a local Unix-socket daemon with:
+
+```sh
+bash tests/docker.sh dev-python:3.14-boost1.90-0.2.0-amd64
+```
+
+The test creates a temporary `0660` relay socket owned by another UID and a
+different GID. Access must fail without the supplementary group and pass with
+it, including `docker exec --user dev`, Compose configuration, a preloaded
+sibling container and an offline Buildx build. The upstream socket is mounted
+read-only and its owner/mode are checked before and after. Only the test's own
+containers, volume and fixture image are removed.
 
 ## VS Code and agents
 
@@ -296,7 +340,7 @@ covering all required packages and keys, and an artifact mirror containing the
 exact filenames/checksums in `modules/base.sh`:
 
 ```sh
-docker buildx build --target dev-base --tag dev-base:0.1.0 --load \
+docker buildx build --target dev-base --tag dev-base:0.2.0 --load \
   --build-arg BASE_IMAGE=registry.example/almalinux:10 \
   --build-arg SOURCE_MODE=restricted \
   --build-arg ARTIFACT_MIRROR=https://artifacts.example/dev-base \
@@ -310,7 +354,7 @@ private base/frontend references for releases. Internal-source builds remain
 unverified until those sources are supplied.
 
 Python builds additionally use the versioned artifacts in `modules/cpp.sh`,
-`modules/python.sh` and `modules/python-tools.sh`. Restricted Python builds also
+`modules/python.sh`, `modules/python-tools.sh` and `modules/docker.sh`. Restricted Python builds also
 require `--secret id=python-index,src=/path/to/index-url.txt`: one approved Python
 index URL, optionally with credentials. Only that index is used; PyPI is not a
 fallback. The index must provide the locked wheels/source distributions for the

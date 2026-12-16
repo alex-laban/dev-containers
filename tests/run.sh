@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Host-side runner: five image/script pairs, on both supported architectures.
+# Host-side runner: six image/script pairs, on both supported architectures.
 set -euo pipefail
 release=${1:?Usage: bash tests/run.sh IMAGE_TAG [all|arm64|amd64]}
 case "${2:-all}" in
@@ -17,6 +17,7 @@ checks=(
     "dev-python:3.14-nogil-$release python.sh"
     "dev-python:3.15-$release python.sh"
     "dev-python:3.15-nogil-$release python.sh"
+    "dev-python:3.14-boost1.90-$release python.sh"
 )
 passed=0
 failed=0

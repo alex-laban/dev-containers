@@ -31,6 +31,14 @@ the Dockerfile; Python package versions/hashes use the standard requirements loc
 There is no pin-file parser or generated Dockerfile. Release reports are generated
 artifacts, not another manually maintained tool list.
 
+`modules/docker.sh` is the shared client installer for final base and language
+images. It downloads exact official AlmaLinux 10 RPMs with architecture-specific
+SHA256 pins, imports the pinned Docker RPM signing key and checks signatures.
+Client installation happens after the expensive language layers and before
+final inventory. This preserves compiler/interpreter caches while keeping the
+same required client capability in each published image. It installs CLI,
+Compose and Buildx, without a Docker daemon or sudo.
+
 ## Build flow
 
 One multi-stage Dockerfile defines the image family:
@@ -82,8 +90,21 @@ Pin shell framework and plugin revisions. Load integrations only when the tool
 exists. PATH and language executables must work without interactive shell setup.
 Keep shell configuration available with an initially empty mounted home.
 
-Replace the old sudo-based ownership repair and Docker socket entrypoint with a
-simple non-root startup. The default example mounts only the project workspace.
+Keep normal startup non-root. Docker CLI and Compose are required common
+capabilities of the base and every derived image. Preserve the verified external
+Docker workflow: the development user can use an explicitly configured daemon
+and launch sibling containers, with host socket GID differences handled by the
+opt-in runtime configuration. Validate it separately from normal no-socket
+startup; installation of the CLI alone does not establish daemon access.
+Use supplementary group access while preserving host socket ownership and mode;
+the integration check must exercise restrictive permissions such as `0660`.
+The explicit Compose example supplies the actual host GID through `group_add`.
+`tests/docker.sh` uses a test-only full-duplex relay to an external daemon, with
+its own root-owned `0660` socket and a different GID. It verifies denied access
+without the group, positive access after `docker exec --user`, sibling launch
+and an offline Buildx build. It does not modify the host socket owner or mode.
+Sudo permissions follow FR-09; the current images do not provide sudo.
+The default example mounts only the project workspace.
 An optional persistent home is a project-specific directory supplied by its
 owner; no automatic host-home mount or storage rearrangement. Linux bind-mount
 ownership is addressed through build UID/GID or Dev Containers UID mapping.
@@ -140,7 +161,7 @@ for tools outside PATH. The project fixture declares a test dependency group,
 resolves it from a prepositioned hash-checked wheel set and executes its own
 pytest without PYTHONPATH overrides. An undeclared pytest must fail first.
 
-`tests/run.sh` runs five image/script pairs on both supported architectures,
+`tests/run.sh` runs six image/script pairs on both supported architectures,
 checks local image architecture, disables runtime network/pulls and returns
 failure if any case fails. Its summary distinguishes native and emulated runs.
 Python cases also run a separate loopback HTTPS fixture with a generated CA;

@@ -1,0 +1,7 @@
+services:
+  smoke:
+    image: ${FIXTURE_IMAGE:?Set FIXTURE_IMAGE}
+    platform: ${FIXTURE_PLATFORM:?Set FIXTURE_PLATFORM}
+    pull_policy: never
+    network_mode: none
+    command: ["sh", "-c", "test $$(id -u) -ne 0"]

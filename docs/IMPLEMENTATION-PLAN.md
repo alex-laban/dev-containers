@@ -3,6 +3,9 @@
 Status: connected base and Python images were rebuilt and tested on native arm64
 and emulated amd64. Review corrections for project isolation, CA handling, matrix
 validation and version-pin readability are implemented. The full family is incomplete.
+Release 0.2.0 restores common Docker CLI/Compose/Buildx and opt-in non-root
+external-daemon access for the base and Python 3.14 / Boost 1.90 targets. Other
+Python variants have not been validated at 0.2.0.
 Keep each milestone small enough to explain, build and validate.
 [Requirements](REQUIREMENTS.md) remain the acceptance contract;
 the [technical specification](TECHNICAL-SPEC.md) describes the chosen mechanism.
@@ -273,3 +276,75 @@ its import and the downstream project tests have not been run here. Logs are in
 `dist/test-results/boost190/`. No corporate system was accessed.
 These are local builds from the uncommitted working tree, with source-revision
 label `uncommitted`; no commit, push or release publication was performed.
+
+### Common Docker requirement restored, 2026-12-15
+
+The owner explicitly requested recording the lost Docker workflow in the
+requirements. FR-10 now requires Docker CLI and Compose in the base and every
+derived image; NFR-11 covers opt-in external-daemon access and socket GID
+compatibility for the non-root user. AC-13 requires client checks and a real
+opt-in sibling-container test, alongside the normal no-socket startup test.
+
+Read-only checks confirmed that `dev-python:3.14-boost1.90-0.1.0-amd64` has no
+Docker executable. Both that image and native `dev-base:0.1.0` run as `dev`
+UID/GID 1000 and have neither a sudo executable nor an installed sudo RPM.
+Current tracked sudo references are documentation only. The historical
+`base.dockerfile` before commit `4e37f86` installed sudo and granted
+`NOPASSWD:SETENV:ALL`; the removed Docker entrypoint used it for socket GID
+alignment. That historical configuration is not present in the current images.
+
+This update changes requirements/design/status only. Docker installation and
+daemon integration remain unimplemented and untested in the current images.
+Next: restore the shared Docker CLI/Compose installation and the explicit
+non-root daemon workflow, then build and validate AC-13 on both platforms.
+
+The owner's downstream diagnostic screenshot also reports a project startup
+hook invoking `sudo chmod 666` on the mounted socket. NFR-11/AC-13 now explicitly
+require preserving socket permissions and testing actual group-based access
+with restrictive permissions; a world-writable socket can mask a missing group
+configuration. The downstream project files were not available for inspection.
+
+### 0.2.0 — Docker clients and non-root daemon integration, 2026-12-15
+
+Implemented a shared `modules/docker.sh` installer in final base/Python stages,
+before inventory. It preserves the existing Boost/CPython build cache and uses
+official AlmaLinux 10 RPMs: Docker CLI 29.10.2, Compose 5.8.1 and Buildx 0.39.1.
+Both architectures have fixed SHA256 pins; the pinned Docker signing key and
+RPM signatures were verified. The image supplies clients, with no daemon,
+sudo, automatic socket mount or host permission changes.
+
+Inventory and base smoke now require the clients and plugin paths/versions.
+The opt-in Compose example uses a read-only socket mount and the actual socket
+GID from a local `.env`; an unset GID fails configuration. Existing consumers
+must replace `sudo chmod 666` hooks with the documented supplementary group.
+The integration fixture uses a root-owned `0660` relay socket, GID 29001,
+while the client and its sibling container remain non-root. The relay preserves
+Docker's full-duplex streams and leaves the real socket owner/mode unchanged.
+
+| Executed command or check | Result |
+|---|---|
+| `docker buildx bake dev-base --load --progress plain` | Passed; native arm64 `dev-base:0.2.0` |
+| Bake `dev-base dev-python314-boost190 --load --set '*.platform=linux/amd64'` with explicit `-amd64` tags | Passed under emulation; requested `dev-python:3.14-boost1.90-0.2.0-amd64`; expensive native/Python layers cached |
+| `docker buildx bake dev-python314-boost190 --load --progress plain` | Passed; native arm64 compatibility image |
+| Offline `tests/base.sh` on both new base images | Passed; CLI/plugins/inventory, non-root writable runtime, clean interactive shell and no default socket |
+| Offline `tests/python.sh` and `tests/corporate-ca.py` on both compatibility images | Passed; Python 3.14.11 GIL, exact Boost 1.90 SONAMEs and native wheel import, project isolation, Thrift and CA workflows |
+| `bash tests/docker.sh IMAGE` on all four new base/compatibility images | Passed; access denied without the socket group, then `docker exec --user dev`, info/ps, Compose config, preloaded sibling execution and an offline Buildx build; upstream socket unchanged |
+| `DOCKER_API_VERSION=1.52 bash tests/docker.sh dev-python:3.14-boost1.90-0.2.0-amd64` | Passed against local Engine 29.10.1 using the API ceiling of Docker 29.1; this is not a test on the actual corporate Engine 29.1.3 |
+| Actual Compose `up --pull never --no-build --abort-on-container-exit --exit-code-from smoke`, then `down`, from the amd64 compatibility image with `DOCKER_API_VERSION=1.52` | Passed; preloaded service ran as non-root, exited 0 and was removed |
+| Opt-in Compose config with missing GID, then with `DOCKER_SOCKET_GID=29001` | Correctly rejected missing GID; explicit GID parsed with the intended non-root image and read-only socket mount |
+| Bash/Python syntax, example JSON, local Markdown links and `git diff --check` | Passed |
+| Docker save/gzip, archive metadata verification, `docker image load --input ...tar.gz` and SHA256 checks | Passed; correct 0.2.0 tag, linux/amd64 and user `dev`; archive 1,189,064,521 bytes (1.11 GiB) |
+| Docker Scout 1.28.0 SBOM from the local uncompressed archive | Passed without registry lookup; SPDX 2.3 report supplemented with the separately compiled Boost 1.90.0 and its verified source checksum, which the RPM catalog did not discover |
+| Docker Scout CVE scan from the SPDX report | Blocked: Scout requires Docker ID login; no CVE report or vulnerability pass is claimed |
+
+Artifacts are in `dist/0.2.0/`: the amd64 tar.gz, component inventory, SPDX SBOM
+and `SHA256SUMS`. Logs are in `dist/test-results/0.2.0-docker/`.
+Broader Boost 1.93 family bakes were interrupted (exit 130) when they required
+unrelated toolchain rebuilds. The four default Python variants are not declared
+validated at 0.2.0; this milestone covers the base and requested compatibility
+target on both platforms. The source-revision label remains `uncommitted`.
+No commit, push, publication or corporate-system access was performed.
+
+Next validation is the consuming project's actual WSL workflow using the new
+tag and socket group configuration; its source/configuration is not available
+in this checkout.

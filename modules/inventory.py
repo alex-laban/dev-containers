@@ -16,6 +16,7 @@ groups = {
     "Files and text": "cat cp mv rm mkdir chmod chown find xargs grep sed awk rg fd diff patch dos2unix iconv xxd file which tree less man vim nano rsync ps pgrep lsof ncdu inotifywait",
     "Archives": "tar gzip bzip2 xz zstd zip unzip 7z",
     "Git and network": "git git-lfs ssh scp curl wget openssl ip ping dig nslookup host nc",
+    "Container clients": "docker",
     "Process management": "tini",
 }
 installed = json.loads(Path('/etc/dev-environment/versions.json').read_text())
@@ -57,6 +58,19 @@ for group, commands in groups.items():
             tool.update(package=package, version=version)
         tools.append(tool)
 
+# Docker discovers these RPM-owned plugins outside PATH.
+for plugin in ('compose', 'buildx'):
+    name = f'docker-{plugin}'
+    package = f'{name}-plugin'
+    paths = [p for p in run('rpm', '-ql', package).splitlines()
+             if Path(p).name == name and Path(p).is_file()]
+    if len(paths) != 1:
+        raise SystemExit(f'Required Docker plugin is missing or ambiguous: {name}: {paths}')
+    version = run('rpm', '-q', '--qf', '%{VERSION}-%{RELEASE}', package)
+    tools.append({'name': name, 'command': paths[0], 'path': paths[0],
+                  'version': version, 'package': package,
+                  'group': 'Container clients', 'on_path': False})
+
 packages = sorted(run("rpm", "-qa", "--qf", "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n").splitlines())
 versions = {
     **installed,
@@ -80,6 +94,7 @@ examples = {
     "Files and text": "`rg pattern .`; `fd filename`; `file input`; `rsync -a source/ target/`",
     "Archives": "`tar -tf archive.tar`; `7z l archive.7z`; `zstd -d input.zst`",
     "Git and network": "`git status`; `git lfs env`; `curl -I https://example.com`; `dig example.com`",
+    "Container clients": "`docker --version`; `docker compose config`; `docker buildx version`. External daemon access requires explicit endpoint/socket and group configuration; see the opt-in Docker Dev Container example.",
     "Process management": "`ps -ef`; `tini -- command`",
     "C++ build and debug": "`cmake -S . -B build -G Ninja`; `cmake --build build`; `gdb ./build/program`",
     "Thrift": "`thrift --gen py schema.thrift`; `thrift --gen cpp schema.thrift`",

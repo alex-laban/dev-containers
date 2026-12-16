@@ -1,0 +1,14 @@
+# Explicit opt-in: this service can control the configured host Docker daemon.
+services:
+  dev:
+    image: dev-python:3.14-boost1.90-0.2.0-amd64
+    pull_policy: never
+    command: ["sleep", "infinity"]
+    working_dir: /work
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - ..:/work
+      - ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    group_add:
+      - ${DOCKER_SOCKET_GID:?Set DOCKER_SOCKET_GID to the host socket GID}

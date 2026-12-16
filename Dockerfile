@@ -39,10 +39,16 @@ CMD ["zsh"]
 # Only final stages receive metadata; derived installation stages never inherit it.
 FROM base-runtime AS dev-base
 USER root
+# Common client updates reuse the expensive language installation layers.
+RUN --mount=type=bind,source=modules/docker.sh,target=/tmp/modules/docker.sh,ro \
+    --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/versions/docker.env,target=/tmp/modules/versions/docker.env,ro \
+    --mount=type=secret,id=repositories.repo \
+    bash /tmp/modules/docker.sh
 RUN --mount=type=bind,source=modules/inventory.py,target=/tmp/inventory.py,ro \
-    /usr/bin/python3 /tmp/inventory.py
+    HOME=/root /usr/bin/python3 /tmp/inventory.py
 USER ${USERNAME}
-ARG IMAGE_VERSION=0.1.0
+ARG IMAGE_VERSION=0.2.0
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.title="dev-base" \
       org.opencontainers.image.description="Non-root AlmaLinux development environment" \
@@ -82,12 +88,17 @@ RUN --mount=type=bind,source=modules/python-tools.sh,target=/tmp/modules/python-
     --mount=type=secret,id=repositories.repo \
     --mount=type=secret,id=python-index \
     bash /tmp/modules/python-tools.sh
+RUN --mount=type=bind,source=modules/docker.sh,target=/tmp/modules/docker.sh,ro \
+    --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
+    --mount=type=bind,source=modules/versions/docker.env,target=/tmp/modules/versions/docker.env,ro \
+    --mount=type=secret,id=repositories.repo \
+    bash /tmp/modules/docker.sh
 RUN --mount=type=bind,source=modules/inventory.py,target=/tmp/inventory.py,ro \
-    /usr/bin/python3 /tmp/inventory.py
+    HOME=/root /usr/bin/python3 /tmp/inventory.py
 USER ${USERNAME}
 
 FROM python-runtime AS dev-python
-ARG IMAGE_VERSION=0.1.0
+ARG IMAGE_VERSION=0.2.0
 ARG SOURCE_REVISION=uncommitted
 LABEL org.opencontainers.image.title="dev-python" \
       org.opencontainers.image.description="Python and native wheel development environment" \

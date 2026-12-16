@@ -35,7 +35,7 @@ The project shall support individual technology-specific images and a broad gene
 - **FR-07 — Shell.** All images shall use Zsh as the default interactive login shell, with Oh My Zsh and the `ys` theme. Bash and POSIX `sh` shall remain available for scripts and builds. Pin Oh My Zsh and external plugin revisions, disable automatic updates and avoid network access from shell startup. Configure completions and plugins only when their tools are installed. Noninteractive commands must not depend on `.zshrc` or emit prompt/banner noise.
 - **FR-08 — Shell enhancements.** Include `zsh-autosuggestions`, `zsh-syntax-highlighting` (loaded last among relevant interactive plugins), `fzf`, `bat`, `eza`, `zoxide` and `tmux`. Provide practical integrations for Git, Docker, Kubernetes and language tools where available; avoid overriding standard command behavior in scripts. Check that the `ys` prompt renders correctly in a normal VS Code terminal.
 - **FR-09 — User and permissions.** Default to an unprivileged development user with a writable home and workspace. UID/GID shall be configurable or remappable by Dev Containers, with collision handling and working ownership of relevant caches. System installation occurs at build time as root. Any sudo access must be explicit and documented, not an agent prerequisite.
-- **FR-10 — Common CLI.** Provide common GNU utilities, Git and Git LFS, SSH clients, curl/wget, CA trust, OpenSSL, editors, file/archive tools, text search, basic networking and diagnostics. See Appendix A for the initial inventory.
+- **FR-10 — Common CLI.** Provide common GNU utilities, Git and Git LFS, SSH clients, curl/wget, CA trust, OpenSSL, editors, file/archive tools, text search, basic networking and diagnostics, Docker CLI and the Docker Compose plugin. Docker CLI and Compose are common capabilities of `dev-base` and every derived image, including every Python variant. See Appendix A for the initial inventory.
 - **FR-11 — Configuration.** Use consistent locale, PATH, working directory and environment conventions. Avoid globally injecting project-specific language settings, credentials or proxy secrets. Interactive shell configuration shall not be necessary for language tools to work in noninteractive execution.
 
 ## 4. Language and task capabilities
@@ -44,7 +44,7 @@ The project shall support individual technology-specific images and a broad gene
 - **FR-13 — Structured data.** `dev-all` shall support JSON, YAML, XML, XPath, XSLT, CSV/TSV and common binary/text conversions directly, through CLIs and Python libraries. XML processing must not require implementing a custom parser or downloading packages.
 - **FR-14 — Documents and multimedia.** `dev-all` shall support image conversion, SVG rendering, PDF extraction/rendering/manipulation, OCR, office document processing/conversion, diagram generation and audio/video conversion. Include fonts and headless runtime dependencies required by validated workflows. Keep protective parser policies and resource limits; do not globally relax them just to make a test pass.
 - **FR-15 — Data environment.** `dev-data` and `dev-all` shall provide locked scientific/data analysis tooling, classical ML and JupyterLab. Keep project dependencies isolated from the supplied toolbox environment. Deep-learning GPU stacks, CUDA, Spark and Hadoop are excluded from the initial default inventory.
-- **FR-16 — Infrastructure tools.** `dev-k8s` and `dev-all` shall contain approved Kubernetes, container and cloud clients. Database/storage clients are supplied in `dev-all`; database servers, a Docker daemon and systemd are not required. Client availability shall not imply credentials, socket access or elevated runtime permissions.
+- **FR-16 — Infrastructure tools.** `dev-k8s` and `dev-all` shall contain approved Kubernetes, container and cloud clients beyond the common Docker CLI/Compose baseline in FR-10. Database/storage clients are supplied in `dev-all`; database servers, a Docker daemon and systemd are not required. Client availability shall not imply credentials, socket access or elevated runtime permissions.
 - **FR-17 — Inventory resolution.** Appendix A lists desired tools, not verified AlmaLinux RPM names or proof of package availability. Codex shall resolve actual package names, compatible versions, upstream sources, checksums and architecture support. Any missing required capability, substitution or licensing obstacle shall be documented and brought to the owner for decision; do not silently omit tools or claim success from package names alone.
 
 ## 5. AI-agent-specific behavior
@@ -66,6 +66,7 @@ The project shall support individual technology-specific images and a broad gene
 - **NFR-08 — Maintenance.** Version and update the images as a product. Provide deliberate dependency update procedure, changelog, OCI labels, build/test instructions, and an explicit publish operation. Do not auto-update tools at shell startup or container creation.
 - **NFR-09 — Workspace and data.** Running containers shall be disposable. Source code, datasets, outputs and persistent service state live in bind mounts/volumes outside the container writable layer. Keep reusable installed toolbox environments outside the workspace mount point. Document ownership, architecture-specific caches and WSL filesystem performance.
 - **NFR-10 — VS Code.** Supply minimal Dev Container examples with `remoteUser`, compatible UID/GID mapping, init/reaping as appropriate, and Zsh terminal configuration. Make first start independent of public downloads for image tools; separately document VS Code Server, VSIX and feature artifact provisioning in restricted environments. Test noninteractive startup as well as interactive shell.
+- **NFR-11 — Docker from development containers.** Support Docker CLI and Compose against an explicitly configured external Docker daemon from the default non-root development user. For an explicitly mounted host Unix socket, support differing host socket GIDs without assuming a fixed Docker group GID. Supply an opt-in Dev Container example with working socket permissions. Preserve host socket ownership and permissions; world-writable socket workarounds such as `chmod 666` are unacceptable. Preserve normal startup without a daemon or socket. Endpoint access and mounts remain opt-in under NFR-07; sudo access remains governed by FR-09.
 
 ## 7. Acceptance criteria
 
@@ -85,6 +86,7 @@ At each milestone, build actual images and run relevant tests where the environm
 | AC-10 | Restricted source configuration has no public fallback; verified restricted build if dependencies are supplied, otherwise explicit unverified status and missing artifacts. |
 | AC-11 | No embedded credentials or default privileged access; vulnerability scan and SBOM are produced for release candidates, or precise tool/environment blockers are recorded. |
 | AC-12 | README documents build, run, extend, Dev Container integration, versions, tool inventory, mirrors/CA and update workflow. |
+| AC-13 | `dev-base` and every provided specialized image pass Docker CLI and Compose availability checks. A separate opt-in integration test, running as the default non-root user against an external daemon, passes `docker info`, `docker ps`, `docker compose config` and launching/removing a sibling container. Use preloaded fixture images with pulling and container networking disabled. Exercise group-based access with a socket owned by another UID, a GID different from the user's primary GID and restrictive owner/group permissions such as `0660`; a world-writable socket does not establish a passing permissions test. The normal no-socket startup test must also pass. |
 
 ## 8. Initial implementation sequence (proposed)
 
@@ -112,6 +114,7 @@ Items are executable/tool/project names, not necessarily package names. Verify v
 | System/text/files | coreutils, findutils, grep, sed, gawk, rg, fd, diff, patch, dos2unix, iconv, xxd, file, which, tree, less, man-db, vim, nano, rsync, procps-ng, psmisc, lsof, ncdu, inotify-tools |
 | Archives | tar, gzip, bzip2, xz, zstd, zip, unzip, 7z |
 | Common network | Git, Git LFS, OpenSSH clients, curl, wget, openssl, CA certificates, iproute, iputils, dig/nslookup/host, nc |
+| Common container clients | Docker CLI, Docker Compose plugin |
 | Python | Python, pip, uv, uvx, venv, development headers, Ruff, mypy, pytest, IPython |
 | Node | Node.js LTS, npm, npx, pnpm, TypeScript, Prettier |
 | Java | JDK, Maven, Gradle |
@@ -126,7 +129,7 @@ Items are executable/tool/project names, not necessarily package names. Verify v
 | Diagrams | Graphviz, PlantUML, Mermaid CLI (local headless browser/runtime if needed) |
 | Databases/storage | sqlite3, DuckDB CLI, psql, mongosh, redis-cli, MariaDB/MySQL client, rclone, MinIO client |
 | Advanced networking | HTTPie, traceroute, mtr, socat, tcpdump, nmap, iperf3, grpcurl, protoc |
-| Infrastructure | kubectl, Helm, k9s, kubelogin, Kustomize, Docker CLI, Buildx, Compose, Azure CLI, AWS CLI, Terraform, OpenTofu |
+| Infrastructure | kubectl, Helm, k9s, kubelogin, Kustomize, Buildx, Azure CLI, AWS CLI, Terraform, OpenTofu |
 
 ### Python toolbox / data environment library inventory
 
