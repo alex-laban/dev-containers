@@ -55,6 +55,12 @@ on native arm64 and emulated amd64. This covers real Boost.Python wheel
 build/import, matching shared libraries, GIL state, a clean venv, Python tools
 and Thrift C++/Python round trips. See the validation record below.
 
+2026-12-15 compatibility follow-up authorized: add a separate ordinary Python
+3.14 image with checksum-pinned Boost 1.90.0 for existing native wheels. Keep
+all four default variants on Boost 1.93.0. Verify exact versioned SONAMEs,
+including Container, with the native wheel fixture and offline runtime tests.
+Validation of this new target is recorded separately below.
+
 Implement Python, C/C++, Node, Java, Rust and Go in small validated increments.
 Choose versions from verified sources; keep the installation code shared with
 `dev-all`. Retain useful native-extension and shared-library tests. Add explicit
@@ -234,3 +240,36 @@ remains unverified. No corporate system was accessed or fully restricted build
 run. The local CA fixture
 establishes client trust behavior, not corporate mirror completeness. No commit,
 push or image publishing was run for this follow-up.
+
+### Boost 1.90 compatibility image, 2026-12-15
+
+The owner selected a separate CPython 3.14 GIL target for prebuilt extensions
+requiring Boost 1.90.0; the four default targets keep Boost 1.93.0. The explicit
+`dev-python314-boost190` target reuses the existing installers with a second
+checksum-pinned Boost release. Boost 1.90 does not expose the module no-GIL API
+used by the default fixtures, so this target is GIL-only.
+
+System XML/LAPACK and the other system libraries from the supplied `ldd` output
+already loaded in the previous amd64 image. The new smoke test loads exact
+versioned Boost SONAMEs, including Container and the interpreter-specific Python
+library. Its wheel exercises Program Options and Container PMR, is imported in
+a clean project venv, and must have no unresolved `ldd` dependencies.
+
+| Executed command or check | Result |
+|---|---|
+| `docker buildx bake dev-python314-boost190 --print` and `docker buildx bake python --print` | Passed; new target selects Boost 1.90.0 / Python 3.14 GIL; default targets and tags unchanged |
+| `docker buildx bake dev-python314-boost190 --load --progress plain` | Passed on native arm64; `dev-python:3.14-boost1.90-0.1.0` |
+| Offline `tests/python.sh` on the new arm64 image | Passed; all nine Boost 1.90 SONAMEs from the supplied output plus system libraries, native wheel build/audit/import/calls, GIL state, project isolation, Python tools and Thrift round trips |
+| Offline `tests/corporate-ca.py` on the new arm64 image | Passed; normal-user curl/ssl/pip/uv/Requests trust and hostname checks |
+| Updated offline Python smoke on existing arm64 `dev-python:3.14-0.1.0` and `dev-python:3.15-nogil-0.1.0` | Both passed with Boost 1.93.0 |
+| `docker buildx bake dev-python314-boost190 --load --set '*.platform=linux/amd64' --set dev-python314-boost190.tags=dev-python:3.14-boost1.90-0.1.0-amd64 --progress plain` | Passed under emulation; separate amd64 image loaded |
+| Offline `tests/python.sh` and `tests/corporate-ca.py` on the new amd64 image | Both passed under emulation, including all required SONAMEs, wheel import/Program Options/Container PMR, clean venv, Thrift and CA checks |
+| Runtime inventories on both new images | Confirmed Boost 1.90.0, CPython 3.14.11 GIL, expected architectures and all nine required Boost library filenames |
+| `docker image save dev-python:3.14-boost1.90-0.1.0-amd64` piped to `gzip`, then archive metadata/SHA256 verification | Passed; `dist/boost190/dev-python-3.14-boost1.90-0.1.0-linux-amd64.tar.gz`, 1,127,796,100 bytes (1.05 GiB), correct tag, linux/amd64 and non-root user; checksum in adjacent `SHA256SUMS` |
+| Bash/Python fixture syntax, local Markdown links and `git diff --check` | Passed; owner-controlled requirements unchanged |
+
+The actual `pykf.kahvefali` wheel/shared object is not present in this repository;
+its import and the downstream project tests have not been run here. Logs are in
+`dist/test-results/boost190/`. No corporate system was accessed.
+These are local builds from the uncommitted working tree, with source-revision
+label `uncommitted`; no commit, push or release publication was performed.

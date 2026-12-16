@@ -2,7 +2,13 @@
 # Native wheel build toolchain and shared libraries; reusable by dev-cpp/dev-all.
 set -euo pipefail
 source /tmp/modules/sources.sh
+requested_boost=${BOOST_VERSION:-}
 source /tmp/modules/versions/cpp.env
+case "$requested_boost" in
+    ""|"$BOOST_VERSION") ;;
+    "$BOOST_190_VERSION") BOOST_VERSION=$BOOST_190_VERSION; BOOST_SHA256=$BOOST_190_SHA256 ;;
+    *) echo "Unsupported Boost version: $requested_boost; choose a pinned release." >&2; exit 1 ;;
+esac
 dnf "${dnf_options[@]}" -y install \
     gcc gcc-c++ gcc-gfortran clang clang-tools-extra llvm lldb \
     make cmake ninja-build meson autoconf automake libtool pkgconf-pkg-config \

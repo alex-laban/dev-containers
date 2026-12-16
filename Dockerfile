@@ -52,6 +52,7 @@ LABEL org.opencontainers.image.title="dev-base" \
 FROM base-runtime AS python-native
 USER root
 ARG BUILD_JOBS=4
+ARG BOOST_VERSION
 RUN --mount=type=bind,source=modules/cpp.sh,target=/tmp/modules/cpp.sh,ro \
     --mount=type=bind,source=modules/sources.sh,target=/tmp/modules/sources.sh,ro \
     --mount=type=bind,source=modules/versions/cpp.env,target=/tmp/modules/versions/cpp.env,ro \

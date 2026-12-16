@@ -5,7 +5,8 @@ AlmaLinux 10. Containers run as `dev`, use Zsh with Oh My Zsh and the `ys` theme
 and keep installed tools outside mounted project directories.
 
 The repository is being rebuilt in validated milestones. It provides `dev-base`
-and four Python development variants with native wheel tooling. The full family and acceptance criteria are defined in
+and four Python development variants with native wheel tooling, plus a Boost 1.90
+compatibility target. The full family and acceptance criteria are defined in
 [requirements](docs/REQUIREMENTS.md); current progress is in the
 [implementation plan](docs/IMPLEMENTATION-PLAN.md).
 
@@ -83,7 +84,7 @@ docker buildx build --target dev-python \
   --tag dev-python:3.15-nogil-0.1.0 --load .
 ```
 
-All variants contain shared CPython under `/opt/python`, matching Boost.Python
+The four default variants contain shared CPython under `/opt/python`, matching Boost.Python
 and Boost 1.93.0 headers/shared libraries under `/opt/boost`, and Thrift 0.25.0
 compiler, C++ headers/shared libraries and Python runtime. GCC/G++/Fortran,
 Clang, CMake/Ninja/Meson, Autotools, pkg-config, ccache, GDB/LLDB and native
@@ -93,8 +94,31 @@ includes libquadmath. The dynamic linker is configured during the build.
 
 Boost.Container 1.93 is header-only, including its PMR allocators; upstream no
 longer produces `libboost_container.so`. The wheel fixture compiles and uses its
-PMR vector. Existing wheels linked to older Boost shared-library SONAMEs need
-rebuilding from source against this image's Boost and Python ABI.
+PMR vector. Wheels need matching Boost SONAMEs and the correct Python ABI.
+
+For existing CPython 3.14 GIL wheels linked to Boost 1.90.0, build the explicit
+compatibility target. The four default targets remain unchanged:
+
+```sh
+docker buildx bake dev-python314-boost190 --load
+# On an arm64 host, build the amd64 image under a separate tag:
+TAG_SUFFIX=-amd64 docker buildx bake dev-python314-boost190 --load --set '*.platform=linux/amd64'
+```
+
+This produces `dev-python:3.14-boost1.90-0.1.0` (or the `-amd64` tag), with
+CPython 3.14.11, Boost.Python and the required shared Boost 1.90.0 components, including
+Program Options, Thread, Regex, Graph, Container, Atomic, Chrono and Date Time.
+XML, LAPACK and the other native dependencies are installed by the same shared
+module. The [Boost archive checksum](https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.bz2.json)
+is pinned in `modules/versions/cpp.env`. This target uses ordinary GIL-enabled
+Python; Boost 1.90.0 lacks the module no-GIL API used by the default targets.
+Run its offline smoke test with:
+
+```sh
+docker run --rm --network none \
+  --mount type=bind,source="$PWD/tests",target=/checks,readonly \
+  dev-python:3.14-boost1.90-0.1.0 bash /checks/python.sh
+```
 
 `python`, `python3` and `pip` use the selected CPython. Supplied Python development
 tools live in `/opt/python-tools`, a separate venv using that same interpreter.
@@ -145,8 +169,9 @@ project pytest, then resolves the fixture's declared test group using only
 prepositioned wheels and runs pytest in that project venv. Free-threaded extensions need
 the correct ABI and an explicit no-GIL declaration; a GIL wheel cannot be reused
 unchanged. The image does not force `PYTHON_GIL=0` to hide an incompatible module.
-The Boost 1.93 fixture enables its variadic module API with `HAS_CXX11` and uses
-`mod_gil_not_used`; see `tests/fixtures/python-native/setup.py` and `native.cpp`.
+For free-threaded images, the fixture enables Boost 1.93's variadic module API
+with `HAS_CXX11` and uses `mod_gil_not_used`; see
+`tests/fixtures/python-native/setup.py` and `native.cpp`.
 AlmaLinux 10 builds do not by themselves guarantee compatibility with older
 glibc runtimes; inspect and test wheels for their intended deployment platform.
 

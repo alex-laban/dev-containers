@@ -37,6 +37,13 @@ target "dev-python314" {
   args = { PYTHON_VERSION = "3.14", PYTHON_VARIANT = "gil" }
 }
 
+# Existing CPython 3.14 wheels linked against Boost 1.90.0.
+target "dev-python314-boost190" {
+  inherits = ["dev-python314"]
+  tags = ["dev-python:3.14-boost1.90-${IMAGE_TAG}${TAG_SUFFIX}"]
+  args = { BOOST_VERSION = "1.90.0" }
+}
+
 target "dev-python314-nogil" {
   inherits = ["dev-base"]
   target = "dev-python"

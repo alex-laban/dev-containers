@@ -10,18 +10,22 @@ cd "$task_dir"
 python - <<'PY'
 import _decimal, _uuid, bz2, ctypes, ctypes.util, curses, dbm.gnu, hashlib, json, lzma, pathlib, readline, sqlite3, ssl, sys, sysconfig, tkinter, venv
 import compression.zstd
-v = json.loads(pathlib.Path('/etc/dev-environment/versions.json').read_text())['python']
+versions = json.loads(pathlib.Path('/etc/dev-environment/versions.json').read_text())
+v = versions['python']
 assert sys.version.split()[0] == v['version']
 assert bool(sysconfig.get_config_var('Py_GIL_DISABLED')) == (v['gil'] == 'nogil')
 assert sys._is_gil_enabled() == (v['gil'] == 'gil')
-for library in ('libstdc++.so.6', 'libgcc_s.so.1', 'libgfortran.so.5', 'libblas.so.3', 'liblapack.so.3', 'libxml2.so.2'):
+for library in ('libstdc++.so.6', 'libgcc_s.so.1', 'libgfortran.so.5', 'libblas.so.3', 'liblapack.so.3', 'libxml2.so.2', 'libpthread.so.0', 'libm.so.6', 'libc.so.6', 'libz.so.1', 'libexpat.so.1'):
     ctypes.CDLL(library)
 ctypes.CDLL(sysconfig.get_config_var('LDLIBRARY'))
 icu_library = ctypes.util.find_library('icui18n')
 assert icu_library, 'ICU shared library was not found'
 ctypes.CDLL(icu_library)
 for component in ('program_options', 'thread', 'regex', 'graph', 'serialization', 'atomic', 'chrono', 'date_time'):
-    ctypes.CDLL(f'libboost_{component}.so')
+    ctypes.CDLL(f'libboost_{component}.so.{versions["boost"]}')
+ctypes.CDLL(f'libboost_python{sys.version_info.major}{sys.version_info.minor}.so.{versions["boost"]}')
+if versions['boost'] == '1.90.0':
+    ctypes.CDLL('libboost_container.so.1.90.0')
 if sysconfig.get_platform().endswith('x86_64'):
     ctypes.CDLL('libquadmath.so.0')
 PY
@@ -36,6 +40,7 @@ uv pip install --offline --python .venv/bin/python --no-deps dist/*.whl
 import importlib.util, native_fixture, sys, sysconfig
 from concurrent.futures import ThreadPoolExecutor
 assert native_fixture.add(19, 23) == 42
+assert native_fixture.parse_number('42') == 42
 with ThreadPoolExecutor(max_workers=4) as executor:
     assert list(executor.map(lambda n: native_fixture.add(n, 1), range(1000))) == list(range(1, 1001))
 assert sys._is_gil_enabled() != bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
@@ -66,6 +71,7 @@ if rg -q 'not found' native-libraries.txt; then
 fi
 rg 'libboost_python' native-libraries.txt
 rg 'libpython3' native-libraries.txt
+rg 'libboost_program_options' native-libraries.txt
 
 printf 'from native_fixture import add\ndef test_add():\n    assert add(20, 22) == 42\n' > test_native.py
 # Install the fixture's declared test group into the project venv, using the

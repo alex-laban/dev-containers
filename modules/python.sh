@@ -14,7 +14,11 @@ esac
 configure_options=(--prefix=/opt/python --enable-shared --with-ensurepip=install)
 case "$PYTHON_VARIANT" in
     gil) ;;
-    nogil) configure_options+=(--disable-gil) ;;
+    nogil)
+        if [[ ${BOOST_VERSION:-} == 1.90.0 ]]; then
+            echo 'Boost 1.90.0 is supported only with GIL-enabled Python.' >&2; exit 1
+        fi
+        configure_options+=(--disable-gil) ;;
     *) echo "Unknown PYTHON_VARIANT: $PYTHON_VARIANT" >&2; exit 1 ;;
 esac
 task_dir=$(mktemp -d)

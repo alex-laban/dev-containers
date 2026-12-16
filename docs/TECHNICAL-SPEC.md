@@ -122,9 +122,15 @@ The Python milestone uses a shared native installation stage (`modules/cpp.sh`)
 and one CPython/Boost.Python script (`modules/python.sh`) parameterized by
 `PYTHON_VERSION` (series or the exact pinned release) and `PYTHON_VARIANT=gil|nogil`.
 Bake selects the series; `modules/versions/python.env` selects the patch release.
+The explicit `dev-python314-boost190` target selects the second pinned Boost
+release, 1.90.0, for existing CPython 3.14 GIL wheels. It reuses the same native
+and Python installation scripts. Default targets retain Boost 1.93.0 and their
+no-GIL API; Boost 1.90 is not offered for free-threaded builds. Tests load exact
+versioned Boost SONAMEs and exercise Program Options and Container PMR in a wheel.
 `modules/sources.sh` centralizes
-the source/mirror/checksum mechanism used by all three installers. The four Bake
-targets share native build results without requiring a separately loaded image.
+the source/mirror/checksum mechanism used by all three installers. Python Bake
+targets share native build results for the same Boost release without requiring
+a separately loaded image.
 Installed Python dev tools use the selected interpreter in `/opt/python-tools`,
 with a hash-locked dependency set. Its bin directory is excluded from PATH.
 Only uv/uvx, Ruff, ty, pre-commit, tox, nox and Twine are exposed globally;
